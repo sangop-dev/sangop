@@ -3,8 +3,10 @@
 All notable changes to the open-core `sangop` package. Versions are dates: `YEAR.MONTH.PATCH` (a new release
 every month or so; Sangop Pro, a separate add-on, follows the same numbering). Pre-release (alpha).
 
-## Unreleased
+## 2026.11.2 (2026-11-26)
 
+- **Security:** Security fixes from our internal AI-assisted review (19 Nov 2026): e-mail detection now uses a linear-time scanner and UPI detection uses bounded matching, so very long dotted text can no longer slow the guard (denial of service, no data exposure); masked errors no longer keep raw values in built-in exception groups, traceback locals, or unusual exception attributes. Upgrade recommended.
+- E-mail addresses with very long local parts or many labels are masked in full.
 - README: the CI line now matches the test matrix; maintainer wording.
 
 ## 2026.11.1 (2026-11-17)

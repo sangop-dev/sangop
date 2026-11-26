@@ -21,9 +21,9 @@ def test_pyproject_and_package_versions_agree():
     assert _pyproject_version() == sangop.__version__
 
 
-def test_version_is_calver_2026_11_1():
-    """Date-based versions (5 Nov 2026), YYYY.MM.PATCH; the first public release was 2026.11.0, the second is 2026.11.1."""
-    assert sangop.__version__ == "2026.11.1"
+def test_version_is_calver_2026_11_2():
+    """Date-based versions (5 Nov 2026), YYYY.MM.PATCH; the first public release was 2026.11.0, the third is 2026.11.2."""
+    assert sangop.__version__ == "2026.11.2"
     assert re.fullmatch(r"20\d\d\.(?:[1-9]|1[0-2])\.\d+", sangop.__version__)
 
 

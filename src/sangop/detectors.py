@@ -210,6 +210,93 @@ _PEM_KEY = re.compile(
     r")"
 )
 
+# E-mail addresses (TASK-046b). A regex with unbounded runs is quadratic on long dotted text without a valid address,
+# and a bounded one (2026.11.2 first build) fails open: a local part over 64 characters or more than 10 labels was not
+# masked, or only partly. This scanner finds the same spans as the regex in ``_EmailScanner.pattern`` in linear time:
+# for each "@" it takes the run of local-part characters on its left and the run of domain characters on its right.
+# Neither run contains "@", so the runs of different "@" never overlap and no character is scanned twice.
+_EMAIL_LOCAL_RUN = re.compile(r"[A-Za-z0-9._%+\-]*")
+_EMAIL_DOMAIN_RUN = re.compile(r"[A-Za-z0-9.\-]*")
+_EMAIL_TLD_HEAD = re.compile(r"[A-Za-z]{2,}")
+_ASCII_ALNUM = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789")
+
+
+def _email_domain_end(text: str, start: int, stop: int) -> int:
+    """End of the longest ``label(.label)*.TLD`` at ``text[start:stop]`` (a run of domain characters), where the TLD
+    is 2+ ASCII letters not followed by a letter or digit; 0 if there is none."""
+    labels = text[start:stop].split(".")
+    if not labels[0]:
+        return 0
+    best = 0
+    pos = start + len(labels[0])
+    for lab in labels[1:]:
+        if not lab:
+            break
+        head = _EMAIL_TLD_HEAD.match(lab)
+        if head is not None:
+            if head.end() == len(lab):
+                best = pos + 1 + len(lab)
+            elif lab[head.end()] == "-":
+                best = pos + 1 + head.end()
+        pos += 1 + len(lab)
+    return best
+
+
+class _EmailMatch:
+    """The parts of ``re.Match`` that ``find_all`` uses."""
+    __slots__ = ("_text", "_start", "_end")
+
+    def __init__(self, text: str, start: int, end: int) -> None:
+        self._text, self._start, self._end = text, start, end
+
+    def start(self) -> int:
+        return self._start
+
+    def end(self) -> int:
+        return self._end
+
+    def span(self) -> Tuple[int, int]:
+        return self._start, self._end
+
+    def group(self, index: int = 0) -> str:
+        if index != 0:
+            raise IndexError("no such group")
+        return self._text[self._start:self._end]
+
+
+class _EmailScanner:
+    """Stands in for a compiled pattern in the EMAIL detector (``finditer`` / ``search``). ``pattern`` is the regex
+    whose matches it reproduces; it is a description only - compiled with ``re`` it is quadratic on long dotted text."""
+    pattern = (r"(?<![A-Za-z0-9])[A-Za-z0-9._%+\-]+@[A-Za-z0-9\-]+(?:\.[A-Za-z0-9\-]+)*\.[A-Za-z]{2,}"
+               r"(?![A-Za-z0-9])")
+    flags = 0
+
+    def finditer(self, text: str) -> Iterable[_EmailMatch]:
+        at = text.find("@")
+        if at < 0:
+            return
+        n = len(text)
+        rev = text[::-1]
+        prev_end = 0
+        while at >= 0:
+            # local-part run on the left: read on the reversed text, where text[at - 1] is rev[n - at]
+            left = at - (_EMAIL_LOCAL_RUN.match(rev, n - at).end() - (n - at))
+            end = _email_domain_end(text, at + 1, _EMAIL_DOMAIN_RUN.match(text, at + 1).end())
+            if end:
+                # the address starts at the first place in the run (and after the previous address) not preceded by
+                # a letter or digit; normally that is the start of the run
+                s = max(left, prev_end)
+                while s < at and s > 0 and text[s - 1] in _ASCII_ALNUM:
+                    s += 1
+                if s < at:
+                    yield _EmailMatch(text, s, end)
+                    prev_end = end
+            at = text.find("@", at + 1)
+
+    def search(self, text: str) -> Optional[_EmailMatch]:
+        return next(iter(self.finditer(text)), None)
+
+
 _NB = r"(?<![A-Za-z0-9])"   # left boundary
 _NA = r"(?![A-Za-z0-9])"    # right boundary
 _G = r"[ \-]"               # one space or one hyphen between digit groups
@@ -254,7 +341,8 @@ BASIC_DETECTORS: Tuple[Detector, ...] = (
              re.compile(r"(?<![A-Za-z0-9])(?:[0-9]" + _G + r"?){12,18}[0-9](?![A-Za-z0-9])"),
              validator=_card_ok, needs_digit=True, priority=82),
     Detector("EMAIL", "pii",
-             re.compile(_NB + r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9\-]+(?:\.[A-Za-z0-9\-]+)*\.[A-Za-z]{2,}" + _NA),
+             # linear scanner, no length limits (TASK-046b): a long local part or many labels is masked in full
+             _EmailScanner(),  # type: ignore[arg-type]
              hint="@", priority=65),
     Detector("UPI", "pii",
              re.compile(_NB + r"[A-Za-z0-9.\-_]{2,256}@[A-Za-z]{2,64}(?!\.[A-Za-z0-9]|[A-Za-z0-9@])"),

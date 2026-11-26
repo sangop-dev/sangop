@@ -22,6 +22,7 @@ Flow per call:
 
 from __future__ import annotations
 
+import builtins
 import collections.abc
 import functools
 import inspect
@@ -34,7 +35,7 @@ from typing import Any, Callable, Iterable, Optional, Union
 
 from .audit import AuditLedger
 from . import plugins as _plugins
-from .detectors import known_kinds, rules_info, verhoeff_check_digit
+from .detectors import known_kinds, rules_info
 from .sqlguard import SqlPolicy, check_sql
 from .tokenizer import MEDIA_MODES, MODES, Vault, detokenize_obj, scrub_obj, scrub_text
 
@@ -326,7 +327,8 @@ def guard(
         def _scrub_in_place(exc: BaseException) -> BaseException:
             """F7: a BaseException that is not an Exception (KeyboardInterrupt, SystemExit, CancelledError, a library's
             own) keeps its type, so the interpreter still treats it the same way; its message, arguments and
-            attributes are scrubbed and chained exceptions are dropped."""
+            attributes are scrubbed and chained exceptions are dropped. A BaseExceptionGroup is rebuilt with
+            ``derive`` and every exception inside it scrubbed the same way (Shield 19 Nov 2026, M1)."""
             k = _effective_kinds(kinds_t)
 
             def s(v: Any) -> Any:
@@ -336,6 +338,50 @@ def guard(
                     return v
                 return scrub_obj(v, _STATE.vault, pii_mode, k, Counter())[0]
 
+            group_type = getattr(builtins, "BaseExceptionGroup", None)
+            if group_type is not None and isinstance(exc, group_type):
+                subs = [_error_for(e) for e in exc.exceptions]
+                msg = s(exc.message)
+                try:
+                    new = exc.derive(subs)
+                    if new.message != msg:
+                        new = group_type(msg, subs)
+                except Exception:  # noqa: BLE001 - a derive that fails: a plain group of the scrubbed parts
+                    new = group_type(msg, subs)
+                new.__traceback__ = exc.__traceback__
+                new.__cause__ = None
+                new.__context__ = None
+                new.__suppress_context__ = True
+                return new
+
+            def differs(a: Any, b: Any) -> bool:
+                try:
+                    return not (a is b or a == b)
+                except Exception:  # noqa: BLE001
+                    return True
+
+            def put(name: str, value: Any, slot: Any = None) -> None:
+                """Set an attribute and read it back (L1): a ``__setattr__`` that refuses silently, a property
+                with a no-op setter or a slot must not leave the raw value; if nothing works, drop it."""
+                writers = [lambda: setattr(exc, name, value), lambda: object.__setattr__(exc, name, value)]
+                if slot is not None:
+                    writers.append(lambda: slot.__set__(exc, value))
+                if name in getattr(exc, "__dict__", {}):
+                    writers.append(lambda: exc.__dict__.__setitem__(name, value))
+                for write in writers:
+                    try:
+                        write()
+                        if not differs(getattr(exc, name), value):
+                            return
+                    except Exception:  # noqa: BLE001
+                        continue
+                for drop in (lambda: exc.__dict__.pop(name, None), lambda: object.__delattr__(exc, name),
+                             lambda: slot.__delete__(exc)):
+                    try:
+                        drop()
+                    except Exception:  # noqa: BLE001
+                        continue
+
             try:
                 exc.args = tuple(s(a) for a in exc.args)
             except Exception:  # noqa: BLE001
@@ -344,11 +390,28 @@ def guard(
                 exc.code = s(exc.code)
             for name, value in list(getattr(exc, "__dict__", {}).items()):
                 try:
-                    setattr(exc, name, s(value))
+                    new_value = s(value)
                 except Exception:  # noqa: BLE001
-                    # a read-only attribute (or a value that cannot be scrubbed): drop the raw value, fail closed
+                    # a value that cannot be scrubbed: drop the raw value, fail closed
                     # (bandit B110, 16 Nov 2026: this `pass` used to leave the unscrubbed value in __dict__)
                     exc.__dict__.pop(name, None)
+                    continue
+                put(name, new_value)
+            for klass in type(exc).__mro__:
+                declared = klass.__dict__.get("__slots__", ())
+                for name in ([declared] if isinstance(declared, str) else declared):
+                    if name in ("__dict__", "__weakref__"):
+                        continue
+                    descriptor = klass.__dict__.get(name)
+                    try:
+                        value = descriptor.__get__(exc, type(exc)) if descriptor is not None else getattr(exc, name)
+                    except Exception:  # noqa: BLE001 - an empty slot
+                        continue
+                    try:
+                        new_value = s(value)
+                    except Exception:  # noqa: BLE001
+                        new_value = None
+                    put(name, new_value, descriptor)
             exc.__cause__ = None
             exc.__context__ = None
             exc.__suppress_context__ = True
@@ -388,7 +451,10 @@ def guard(
                 else:
                     _finish(record, counts, outcome, t0, items=n)
             if err is not None:
-                raise _error_for(err)
+                # M2: no raw value may stay in this frame's locals (Sentry-style tools read them from the traceback)
+                exc = _error_for(err)
+                err = it = item = out = None
+                raise exc
 
         async def _aiter_scrub(it: Any, record: dict, t0: float):
             counts: Counter = Counter()
@@ -409,7 +475,10 @@ def guard(
                 else:
                     _finish(record, counts, outcome, t0, items=n)
             if err is not None:
-                raise _error_for(err)
+                # M2: no raw value may stay in this frame's locals (Sentry-style tools read them from the traceback)
+                exc = _error_for(err)
+                err = it = item = out = None
+                raise exc
 
         def _after(result: Any, record: dict, t0: float) -> Any:
             # Lazy results are wrapped so every item is scrubbed (audit finding H3).
@@ -449,7 +518,9 @@ def guard(
                 except BaseException as e:           # noqa: BLE001 - handled below, outside the except block (F7)
                     err = e
                 if err is not None:
-                    raise _fail(err, record, Counter(), t0)
+                    exc = _fail(err, record, Counter(), t0)
+                    err = bound = None               # M2: no raw value in the frame's locals
+                    raise exc
                 return _after(result, record, t0)
             return async_wrapper
 
@@ -463,7 +534,9 @@ def guard(
             except BaseException as e:               # noqa: BLE001 (F7)
                 err = e
             if err is not None:
-                raise _fail(err, record, Counter(), t0)
+                exc = _fail(err, record, Counter(), t0)
+                err = bound = None                   # M2: no raw value in the frame's locals
+                raise exc
             return _after(result, record, t0)
         return wrapper
 
