@@ -20,6 +20,9 @@ their file is present; --skip-private-checks (or SANGOP_SKIP_PRIVATE_CHECKS=1) s
 to load counts as a FAIL. In a public checkout the script
 checks git's view (or a simple .gitignore reading).
 
+It also runs bandit on src/ exactly as the CI security job does (`python -m bandit -r src -q`); bandit comes with
+the dev extra (`pip install -e ".[dev]"`). Without bandit that check is a FAIL, never a silent pass.
+
 It is a safety net, not a promise: a human still reads the maintainers' pre-publish checklist.
 Exit code 0 = no FAIL, 1 = at least one FAIL.
 """
@@ -232,6 +235,27 @@ def run_checks(root: Path, markers: Iterable[str] = None, extra_claim_files: Ite
     return res
 
 
+BANDIT_CHECK = "bandit (same as CI security job)"
+
+
+def bandit_check(root: Path) -> Result:
+    """Run ``python -m bandit -r src -q`` in ``root`` (the CI security job's command). Exit 0 = PASS, anything else
+    = FAIL; bandit not installed = FAIL (install the dev extra), so the check never passes silently."""
+    if importlib.util.find_spec("bandit") is None:
+        return ("FAIL", BANDIT_CHECK, 'bandit is not installed: install the dev extra (pip install -e ".[dev]")')
+    try:
+        out = subprocess.run([sys.executable, "-m", "bandit", "-r", "src", "-q"], cwd=root,
+                             capture_output=True, text=True, timeout=300)
+    except (OSError, subprocess.SubprocessError) as exc:
+        return ("FAIL", BANDIT_CHECK, f"bandit could not run: {exc!r}")
+    if out.returncode == 0:
+        return ("PASS", BANDIT_CHECK, "python -m bandit -r src -q: exit 0")
+    lines = [ln.strip() for ln in (out.stdout + out.stderr).splitlines() if ln.strip()]
+    issues = [ln for ln in lines if ln.startswith((">> Issue:", "Location:"))]
+    detail = " | ".join(issues)[:800] if issues else " | ".join(lines)[-600:]
+    return ("FAIL", BANDIT_CHECK, f"python -m bandit -r src -q: exit {out.returncode}: {detail}")
+
+
 def private_check_results(root: Path) -> List[Result]:
     """Results of the maintainers' extra checks, if their file is present; a file that cannot run is a FAIL."""
     path = root / PRIVATE_CHECKS_FILE
@@ -275,8 +299,10 @@ def main(argv: Iterable[str] = None) -> int:
                                  extra_claim_files=check_files(root),
                                  private_strings=load_markers(root / PRIVATE_STRINGS_FILE),
                                  release_day=a.release_day)
+            results.append(bandit_check(out))
     else:
         results = run_checks(root, extra_claim_files=check_files(root), release_day=a.release_day)
+        results.append(bandit_check(root))
     if not (a.skip_private_checks or os.environ.get("SANGOP_SKIP_PRIVATE_CHECKS") == "1"):
         results += private_check_results(root)
     width = max(len(r[1]) for r in results)

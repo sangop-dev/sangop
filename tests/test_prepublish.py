@@ -27,6 +27,17 @@ GOOD = {
 }
 
 
+HAVE_BANDIT = importlib.util.find_spec("bandit") is not None
+REAL_BANDIT_CHECK = pc.bandit_check
+
+
+@pytest.fixture(autouse=True)
+def _stub_bandit(monkeypatch):
+    """main() also runs bandit (the CI security job). The synthetic trees here test the other checks, so bandit is
+    stubbed for them; the bandit tests below and the real-repository test use the real check."""
+    monkeypatch.setattr(pc, "bandit_check", lambda root: ("PASS", pc.BANDIT_CHECK, "stubbed in this test"))
+
+
 def make(tmp_path, extra=None, drop=()):
     tmp_path = tmp_path / "repo"  # sub-folder: the autouse fixture keeps an audit.db in tmp_path itself
     for rel, txt in {**GOOD, **(extra or {})}.items():
@@ -125,11 +136,35 @@ def test_uses_git_view_when_available(tmp_path):
     assert "git ls-files" in how and "docs/SECRET_HI.md" not in files and "README.md" in files
 
 
-def test_real_repo_passes_its_own_check():
+def test_real_repo_passes_its_own_check(monkeypatch):
     """The way the script is really run: in the private repository it checks the public export built from it;
     in a public checkout it checks the checkout itself."""
     root = SCRIPT.parent.parent
+    if HAVE_BANDIT:     # the real bandit run, as in CI (without bandit, tests/test_bandit_clean.py skips too)
+        monkeypatch.setattr(pc, "bandit_check", REAL_BANDIT_CHECK)
     assert pc.main(["--root", str(root), "--skip-private-checks"]) == 0     # the maintainers' extra checks run tests
+
+
+def test_bandit_missing_is_a_fail_not_a_silent_pass(tmp_path, monkeypatch):
+    real_find_spec = importlib.util.find_spec
+    monkeypatch.setattr(importlib.util, "find_spec", lambda name, *a: None if name == "bandit" else real_find_spec(name, *a))
+    status_, name, msg = REAL_BANDIT_CHECK(make(tmp_path))
+    assert (status_, name) == ("FAIL", "bandit (same as CI security job)") and "install the dev extra" in msg
+
+
+@pytest.mark.skipif(not HAVE_BANDIT, reason="bandit not installed (dev extra)")
+def test_bandit_check_passes_clean_src_and_fails_a_finding(tmp_path):
+    assert REAL_BANDIT_CHECK(make(tmp_path / "clean"))[0] == "PASS"
+    finding = "def f(xs):\n    for x in xs:\n        try:\n            x()\n        except Exception:\n            continue\n"
+    bad = make(tmp_path / "bad", {"src/sangop/bad.py": finding})
+    status_, _, msg = REAL_BANDIT_CHECK(bad)
+    assert status_ == "FAIL" and "B112" in msg
+
+
+def test_main_reports_the_bandit_check(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(pc, "bandit_check", lambda root: ("FAIL", pc.BANDIT_CHECK, "stub finding"))
+    assert pc.main(["--root", str(make(tmp_path)), "--skip-private-checks"]) == 1
+    assert "bandit (same as CI security job)" in capsys.readouterr().out
 
 
 STUB = """from pathlib import Path

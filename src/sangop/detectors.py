@@ -223,23 +223,30 @@ _ASCII_ALNUM = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz01
 
 def _email_domain_end(text: str, start: int, stop: int) -> int:
     """End of the longest ``label(.label)*.TLD`` at ``text[start:stop]`` (a run of domain characters), where the TLD
-    is 2+ ASCII letters not followed by a letter or digit; 0 if there is none."""
-    labels = text[start:stop].split(".")
-    if not labels[0]:
-        return 0
-    best = 0
-    pos = start + len(labels[0])
-    for lab in labels[1:]:
-        if not lab:
-            break
-        head = _EMAIL_TLD_HEAD.match(lab)
+    is 2+ ASCII letters not followed by a letter or digit; 0 if there is none.
+
+    The labels count up to the first empty one (".." or a final "."); of those after the first label, the last one
+    that ends in a TLD gives the end. It is found from the right (``rfind``), so the usual address costs one regex
+    call; every character is still looked at a bounded number of times (linear)."""
+    if stop <= start or text[start] == ".":
+        return 0                                     # no first label
+    cut = text.find("..", start, stop)
+    end = cut if cut >= 0 else stop
+    if text[end - 1] == ".":
+        end -= 1                                     # a final "." is an empty last label
+    j = end
+    while True:
+        dot = text.rfind(".", start, j)
+        if dot < 0:
+            return 0                                 # only the first label is left: no TLD
+        head = _EMAIL_TLD_HEAD.match(text, dot + 1, j)
         if head is not None:
-            if head.end() == len(lab):
-                best = pos + 1 + len(lab)
-            elif lab[head.end()] == "-":
-                best = pos + 1 + head.end()
-        pos += 1 + len(lab)
-    return best
+            h = head.end()
+            if h == j:
+                return j
+            if text[h] == "-":
+                return h
+        j = dot
 
 
 class _EmailMatch:
@@ -271,27 +278,41 @@ class _EmailScanner:
                r"(?![A-Za-z0-9])")
     flags = 0
 
-    def finditer(self, text: str) -> Iterable[_EmailMatch]:
+    def spans(self, text: str) -> List[Tuple[int, int]]:
+        """``(start, end)`` of every address, left to right (what ``finditer`` yields, without match objects)."""
         at = text.find("@")
         if at < 0:
-            return
+            return []
+        out: List[Tuple[int, int]] = []
         n = len(text)
-        rev = text[::-1]
+        rev = None
         prev_end = 0
+        local_run = _EMAIL_LOCAL_RUN.match
+        domain_run = _EMAIL_DOMAIN_RUN.match
         while at >= 0:
-            # local-part run on the left: read on the reversed text, where text[at - 1] is rev[n - at]
-            left = at - (_EMAIL_LOCAL_RUN.match(rev, n - at).end() - (n - at))
-            end = _email_domain_end(text, at + 1, _EMAIL_DOMAIN_RUN.match(text, at + 1).end())
+            end = _email_domain_end(text, at + 1, domain_run(text, at + 1).end())
             if end:
+                # local-part run on the left: read on the reversed text, where text[at - 1] is rev[n - at]
+                if rev is None:
+                    rev = text[::-1]
+                left = at - (local_run(rev, n - at).end() - (n - at))
                 # the address starts at the first place in the run (and after the previous address) not preceded by
                 # a letter or digit; normally that is the start of the run
-                s = max(left, prev_end)
-                while s < at and s > 0 and text[s - 1] in _ASCII_ALNUM:
-                    s += 1
+                if left >= prev_end:
+                    s = left      # text[left - 1] is not a local-part character, so not a letter or digit
+                else:
+                    s = prev_end
+                    while s < at and s > 0 and text[s - 1] in _ASCII_ALNUM:
+                        s += 1
                 if s < at:
-                    yield _EmailMatch(text, s, end)
+                    out.append((s, end))
                     prev_end = end
             at = text.find("@", at + 1)
+        return out
+
+    def finditer(self, text: str) -> Iterable[_EmailMatch]:
+        for s, e in self.spans(text):
+            yield _EmailMatch(text, s, e)
 
     def search(self, text: str) -> Optional[_EmailMatch]:
         return next(iter(self.finditer(text)), None)
@@ -410,27 +431,73 @@ def __getattr__(name: str):
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
+_PLANS: dict = {}       # (id(rule tuple), wanted kinds or None) -> (rule tuple, plan); see _plan
+_MAX_PLANS = 256
+_ALL_PLAN: tuple = (None, ())   # (rule tuple, plan) for kinds=None, the usual call
+
+
+def _make_plan(active: Tuple[Detector, ...], wanted: Optional[frozenset]) -> tuple:
+    """The detectors of ``active`` whose kind is wanted, in order, as plain tuples (what ``find_all`` reads per
+    detector). ``spans`` is set for a detector whose pattern gives plain ``(start, end)`` spans (the e-mail scanner)."""
+    return tuple(
+        (d.kind, d.category, d.priority, d.pattern, d.pattern.spans if isinstance(d.pattern, _EmailScanner) else None,
+         d.validator, d.ctx_validator, d.needs_digit, d.hint)
+        for d in active if wanted is None or d.kind in wanted)
+
+
+def _plan(kinds: Optional[Iterable[str]]) -> tuple:
+    """Speed: the plan for the active rule set and ``kinds``. A fixed rule tuple (the basic rules, or a plugin
+    that installs a tuple) has its plans cached; a rule set given as a callable is read on every call, as before."""
+    wanted = None if kinds is None else frozenset(kinds)
+    src = _RULES["source"]
+    if callable(src):
+        return _make_plan(tuple(src()), wanted)
+    global _ALL_PLAN
+    key = (id(src), wanted)
+    hit = _PLANS.get(key)
+    if hit is not None and hit[0] is src:
+        return hit[1]
+    plan = _make_plan(src, wanted)
+    if len(_PLANS) >= _MAX_PLANS:
+        _PLANS.clear()
+    _PLANS[key] = (src, plan)       # keeps ``src`` alive, so its id cannot be reused while the entry exists
+    if wanted is None:
+        _ALL_PLAN = (src, plan)     # one tuple, swapped in one step: readers never see a mixed pair
+    return plan
+
+
 def find_all(text: str, kinds: Optional[Iterable[str]] = None) -> List[Finding]:
     """Return non-overlapping findings in ``text`` (left-to-right)."""
     if not text or len(text) < 6:
         return []
-    _ensure_plugins()
-    active = _active()
-    wanted = frozenset(d.kind for d in active) if kinds is None else frozenset(kinds)
-    has_digit = _RULES["digit_run"].search(text) is not None
+    p = _PLUGINS
+    if p is None or not p._STATE["loaded"]:      # the same fast check ensure_loaded() makes first
+        _ensure_plugins()
+    cached = _ALL_PLAN
+    plan = cached[1] if kinds is None and cached[0] is _RULES["source"] else _plan(kinds)
+    has_digit = None                # read once, only if a detector needs it
     candidates: List[tuple] = []
-    for det in active:
-        if (det.needs_digit and not has_digit) or (det.hint is not None and det.hint not in text):
-            continue
-        if det.kind not in wanted:
-            continue
-        for m in det.pattern.finditer(text):
-            raw = m.group(0)
-            if det.validator is not None and not det.validator(raw):
+    for kind, category, priority, pattern, spans, validator, ctx_validator, needs_digit, hint in plan:
+        if needs_digit:
+            if has_digit is None:
+                has_digit = _RULES["digit_run"].search(text) is not None
+            if not has_digit:
                 continue
-            if det.ctx_validator is not None and not det.ctx_validator(text, m.start(), m.end()):
+        if hint is not None and hint not in text:
+            continue
+        if spans is not None:
+            found = spans(text)
+        else:
+            found = [m.span() for m in pattern.finditer(text)]
+        for start, end in found:
+            raw = text[start:end]
+            if validator is not None and not validator(raw):
                 continue
-            candidates.append((det.priority, m.end() - m.start(), m.start(), m.end(), det, raw))
+            if ctx_validator is not None and not ctx_validator(text, start, end):
+                continue
+            candidates.append((priority, end - start, start, end, kind, category, raw))
+    if not candidates:
+        return []
     # Highest priority first, then longest; greedily keep non-overlapping.
     candidates.sort(key=lambda c: (-c[0], -c[1], c[2]))
     # The kept findings never overlap, so they stay sorted by start in ``starts``/``taken``; a new candidate can only
@@ -438,12 +505,12 @@ def find_all(text: str, kinds: Optional[Iterable[str]] = None) -> List[Finding]:
     # every kept finding" loop was O(n^2): ~9 s for 20,000 phone numbers).
     taken: List[Finding] = []
     starts: List[int] = []
-    for _, _, start, end, det, raw in candidates:
+    for _, _, start, end, kind, category, raw in candidates:
         i = bisect_left(starts, start)
         if i > 0 and taken[i - 1].end > start:
             continue
         if i < len(taken) and taken[i].start < end:
             continue
         starts.insert(i, start)
-        taken.insert(i, Finding(det.kind, det.category, start, end, raw))
+        taken.insert(i, Finding(kind, category, start, end, raw))
     return taken

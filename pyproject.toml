@@ -17,7 +17,7 @@ classifiers = [
 [project.optional-dependencies]
 fastmcp = ["fastmcp>=2"]
 policy = ["pyyaml>=6"]
-dev = ["pytest>=8", "fastmcp>=2", "pyyaml>=6", "httpx>=0.28"]
+dev = ["pytest>=8", "fastmcp>=2", "pyyaml>=6", "httpx>=0.28", "bandit==1.9.4"]
 
 [project.urls]
 Homepage = "https://github.com/sangop-dev/sangop"

@@ -6,7 +6,8 @@ every month or so; Sangop Pro, a separate add-on, follows the same numbering). P
 ## 2026.11.2 (2026-11-26)
 
 - **Security:** Security fixes from our internal AI-assisted review (19 Nov 2026): e-mail detection now uses a linear-time scanner and UPI detection uses bounded matching, so very long dotted text can no longer slow the guard (denial of service, no data exposure); masked errors no longer keep raw values in built-in exception groups, traceback locals, or unusual exception attributes. Upgrade recommended.
-- E-mail addresses with very long local parts or many labels are masked in full.
+- E-mail addresses with very long local parts or many labels remain masked in full.
+- A tool that returns an awaitable (for example an async tool behind a plain decorator, or an object with an async `__call__`) is now awaited by the guard and its result masked; earlier versions passed such results through unmasked.
 - README: the CI line now matches the test matrix; maintainer wording.
 
 ## 2026.11.1 (2026-11-17)

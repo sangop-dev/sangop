@@ -156,7 +156,8 @@ What happens on each call:
    a PAN (shown here masked as `ABXXXXXX4F`) -> `[PII_PAN_3f9a12c04b7d51e8]`. Modes: `tokenize` (reversible,
    default), `redact`, `shadow` (log only; the original object is returned). Strings, bytes, dict keys and values,
    lists/tuples/sets, dataclasses, pydantic models, plain objects, generators (item by item) and exception
-   messages are all scrubbed (bytes only when they are not media, see item 3). A lazy iterable **nested inside** a result (a generator, `map`, `zip`, `filter`,
+   messages are all scrubbed. Async tools work too, also behind an ordinary decorator or as an object with an
+   async `__call__`: an awaitable that a tool returns is awaited by the guard and its result scrubbed (bytes only when they are not media, see item 3). A lazy iterable **nested inside** a result (a generator, `map`, `zip`, `filter`,
    `iter(...)`, `itertools.chain` inside a dict or list) is read into a list of at most 10,000 items and scrubbed;
    a longer one, an async iterator nested inside a result, or one that raises while being read is replaced by a
    `[SANGOP_BLOCKED: ...]` placeholder and a `nested_iterable_blocked` ledger event (fail closed). A tool that raises gets a `SangopToolError` with a scrubbed message (the original

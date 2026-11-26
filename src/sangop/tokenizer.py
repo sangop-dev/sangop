@@ -95,6 +95,8 @@ def scrub_text(
     """Return (new_text, counts_by_kind). Shadow mode returns text unchanged."""
     if mode not in MODES:
         raise ValueError(f"mode must be one of {MODES}")
+    if len(text) < 6:
+        return text, _EMPTY          # find_all reports nothing in fewer than 6 characters (speed)
     findings = find_all(text, kinds)
     if not findings:
         return text, _EMPTY
@@ -359,13 +361,29 @@ def _set_attr(target: Any, name: str, value: Any) -> None:
 def _walk(obj: Any, vault: Vault, mode: str, kinds: Optional[tuple], counts: Counter, depth: int, seen: set,
           ctx: _Ctx) -> Any:
     if isinstance(obj, str):
-        found = _media_str(obj, vault, mode, kinds, counts, ctx)          # before any text scan
-        if found is not _NOT_MEDIA:
-            return found
+        # before any text scan; a string shorter than MIN_B64_CHARS without "data:" can hold no media (speed)
+        if len(obj) >= _media.MIN_B64_CHARS or "ata:" in obj or "ATA:" in obj:
+            found = _media_str(obj, vault, mode, kinds, counts, ctx)
+            if found is not _NOT_MEDIA:
+                return found
         new, c = scrub_text(obj, vault, mode, kinds)
         if c:
             counts.update(c)
         return new
+    t = type(obj)
+    if t is dict or t is list or t is tuple:
+        # speed: for these exact types none of the number, media or enum checks below apply, and the result
+        # is the same new container the general branches build
+        if depth > _MAX_DEPTH or id(obj) in seen:
+            text, c = scrub_text(f"<{t.__name__}>", vault, mode, kinds)
+            return text
+        seen = seen | {id(obj)}
+        d = depth + 1
+        if t is dict:
+            return {_walk(k, vault, mode, kinds, counts, d, seen, ctx):
+                    _walk(v, vault, mode, kinds, counts, d, seen, ctx) for k, v in obj.items()}
+        items = [_walk(v, vault, mode, kinds, counts, d, seen, ctx) for v in obj]
+        return items if t is list else tuple(items)
     if isinstance(obj, _SCALAR_NO_PII):
         return obj
     num = _number_text(obj)

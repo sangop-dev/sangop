@@ -28,9 +28,11 @@ import functools
 import inspect
 import secrets as _secrets
 import string
+import sys as _sys
 import time
 from collections import Counter
 from dataclasses import dataclass
+from types import FrameType, TracebackType
 from typing import Any, Callable, Iterable, Optional, Union
 
 from .audit import AuditLedger
@@ -125,6 +127,128 @@ def get_vault() -> Vault:
 
 def get_ledger() -> Optional[AuditLedger]:
     return _STATE.ledger
+
+
+_GEN_FLAGS = (inspect.CO_GENERATOR | inspect.CO_COROUTINE | inspect.CO_ASYNC_GENERATOR
+              | inspect.CO_ITERABLE_COROUTINE)
+_OWN_RUNNING = frozenset({"wrapper", "async_wrapper", "_iter_scrub", "_aiter_scrub", "_await_scrub"})
+_FRAME_TYPES = (TracebackType, FrameType)
+_MAX_DROP_DEPTH = 100
+# Built-in result types that are never awaitable: skips the slower ABC check of inspect.isawaitable on the usual
+# results (exact types only; a subclass goes through the full check).
+_NOT_AWAITABLE = frozenset({dict, list, tuple, str, bytes, bytearray, int, float, bool, type(None), set, frozenset})
+
+
+def _is_awaitable(obj: Any) -> bool:
+    return type(obj) not in _NOT_AWAITABLE and inspect.isawaitable(obj)
+
+
+def _own_frame(obj: Any) -> Any:
+    """The frame of a coroutine/generator/async generator object, read before it runs (None for other awaitables)."""
+    for attr in ("cr_frame", "gi_frame", "ag_frame"):
+        if hasattr(obj, attr):
+            return getattr(obj, attr)
+    return None
+
+
+def _drop_frames(v: Any, depth: int = 0) -> Any:
+    """Review of 26 Nov 2026 (L-D): a traceback or frame inside a list, tuple, dict, set or frozenset (at any depth)
+    becomes None, or is left out of a set; a container nested deeper than ``_MAX_DROP_DEPTH`` becomes None (fail
+    closed). A container with nothing to drop is returned as it is."""
+    if isinstance(v, _FRAME_TYPES):
+        return None
+    if not isinstance(v, (list, tuple, dict, set, frozenset)):
+        return v
+    if depth >= _MAX_DROP_DEPTH:
+        return None
+    d = depth + 1
+    if isinstance(v, dict):
+        pairs = list(v.items())
+        items = [(_drop_frames(k, d), _drop_frames(x, d)) for k, x in pairs]
+        if all(a is k and b is x for (a, b), (k, x) in zip(items, pairs)):
+            return v
+        # an entry whose key is a traceback or frame is left out
+        return {a: b for (a, b), (k, _) in zip(items, pairs) if not isinstance(k, _FRAME_TYPES)}
+    new = [_drop_frames(x, d) for x in v]
+    if all(a is b for a, b in zip(new, v)):
+        return v
+    if isinstance(v, (set, frozenset)):
+        kept = [a for a, b in zip(new, v) if not isinstance(b, _FRAME_TYPES)]
+        return type(v)(kept) if type(v) in (set, frozenset) else set(kept)
+    if isinstance(v, list):
+        return new
+    return tuple(new)
+
+
+def _done_frame(obj: Any, frame: Any) -> tuple:
+    """The tool's own coroutine/generator frame, captured before it ran, if the object is now finished."""
+    if frame is None:
+        return ()
+    for attr in ("cr_frame", "gi_frame", "ag_frame"):
+        if hasattr(obj, attr):
+            return (frame,) if getattr(obj, attr) is None else ()
+    return ()
+
+
+def _reaches(frame: Any, live: set, running: set) -> bool:
+    """True if a frame in ``live`` is on ``frame``'s ``f_back`` chain (the walk stops at this thread's stack)."""
+    f = frame.f_back
+    while f is not None and id(f) not in running:
+        if id(f) in live:
+            return True
+        f = f.f_back
+    return False
+
+
+def _clear_locals(exc: BaseException, done: tuple = ()) -> None:
+    """Review of 26 Nov 2026: an exception that keeps its type keeps its traceback, and the frames in it can hold the
+    revealed arguments and the rows the tool read. Walk the traceback once:
+
+    * a finished frame is cleared with ``frame.clear()``; its traceback line stays;
+    * a frame that is live (still running in any thread, or a coroutine/generator frame not shown to be finished)
+      or that cannot be cleared is removed from the traceback, never cleared, so the app's own suspended
+      coroutines, generators and threads are not closed or changed;
+    * a coroutine/generator frame counts as finished only if it is in ``done`` (the tool's own frame, captured
+      by the wrapper before it ran, whose object is now finished);
+    * the guard wrapper's own running frame stays; the wrapper sets its raw locals to None before it raises;
+    * L-C (run 3): a later entry whose frame reaches a removed live frame through its ``f_back`` chain (a helper the
+      live coroutine/generator/thread called) is removed too, so the live frame's locals cannot be reached from the
+      traceback through it. Frames running on this thread above the guard are the caller's and do not count."""
+    tb = getattr(exc, "__traceback__", None)
+    if tb is None:
+        return
+    running = set()
+    f = _sys._getframe(1)
+    while f is not None:
+        running.add(id(f))
+        f = f.f_back
+    finished = {id(x) for x in done if x is not None}
+    live: set = set()
+    prev = None
+    while tb is not None:
+        frame, nxt = tb.tb_frame, tb.tb_next
+        code = frame.f_code
+        if id(frame) in running:
+            keep = code.co_filename == __file__ and code.co_name in _OWN_RUNNING
+        elif code.co_flags & _GEN_FLAGS and id(frame) not in finished:
+            keep = False
+            live.add(id(frame))
+        elif live and _reaches(frame, live, running):
+            keep = False
+        else:
+            try:
+                frame.clear()
+                keep = True
+            except RuntimeError:
+                keep = False
+                live.add(id(frame))
+        if keep:
+            prev = tb
+        elif prev is None:
+            exc.__traceback__ = nxt
+        else:
+            prev.tb_next = nxt
+        tb = nxt
 
 
 def _effective_kinds(kinds: Optional[tuple]) -> Optional[tuple]:
@@ -324,14 +448,20 @@ def guard(
                                                          "pii_mode": pii_mode, **ev})
             return scrubbed
 
-        def _scrub_in_place(exc: BaseException) -> BaseException:
+        def _scrub_in_place(exc: BaseException, done: tuple = ()) -> BaseException:
             """F7: a BaseException that is not an Exception (KeyboardInterrupt, SystemExit, CancelledError, a library's
             own) keeps its type, so the interpreter still treats it the same way; its message, arguments and
             attributes are scrubbed and chained exceptions are dropped. A BaseExceptionGroup is rebuilt with
-            ``derive`` and every exception inside it scrubbed the same way (Shield 19 Nov 2026, M1)."""
+            ``derive`` and every exception inside it scrubbed the same way (review of 19 Nov 2026, M1). An attribute
+            that holds a traceback or a frame, or a container holding one, has it dropped (its frames hold raw
+            locals). ``done`` lists the tool's own
+            coroutine/generator frames that are finished (see ``_clear_locals``)."""
             k = _effective_kinds(kinds_t)
 
             def s(v: Any) -> Any:
+                v = _drop_frames(v)                  # L-D: also inside lists, tuples, dicts and sets
+                if v is None:
+                    return None
                 if isinstance(v, str):
                     return scrub_text(v, _STATE.vault, pii_mode, k)[0]
                 if v is None or isinstance(v, (bool, int, float)):
@@ -340,7 +470,7 @@ def guard(
 
             group_type = getattr(builtins, "BaseExceptionGroup", None)
             if group_type is not None and isinstance(exc, group_type):
-                subs = [_error_for(e) for e in exc.exceptions]
+                subs = [_error_for(e, done) for e in exc.exceptions]
                 msg = s(exc.message)
                 try:
                     new = exc.derive(subs)
@@ -349,6 +479,7 @@ def guard(
                 except Exception:  # noqa: BLE001 - a derive that fails: a plain group of the scrubbed parts
                     new = group_type(msg, subs)
                 new.__traceback__ = exc.__traceback__
+                _clear_locals(new, done)
                 new.__cause__ = None
                 new.__context__ = None
                 new.__suppress_context__ = True
@@ -373,13 +504,13 @@ def guard(
                         write()
                         if not differs(getattr(exc, name), value):
                             return
-                    except Exception:  # noqa: BLE001
+                    except Exception:  # noqa: BLE001  # nosec B112 # best-effort scrub, try the next way
                         continue
                 for drop in (lambda: exc.__dict__.pop(name, None), lambda: object.__delattr__(exc, name),
                              lambda: slot.__delete__(exc)):
                     try:
                         drop()
-                    except Exception:  # noqa: BLE001
+                    except Exception:  # noqa: BLE001  # nosec B112 # best-effort drop, try the next way
                         continue
 
             try:
@@ -405,7 +536,7 @@ def guard(
                     descriptor = klass.__dict__.get(name)
                     try:
                         value = descriptor.__get__(exc, type(exc)) if descriptor is not None else getattr(exc, name)
-                    except Exception:  # noqa: BLE001 - an empty slot
+                    except Exception:  # noqa: BLE001 - an empty slot  # nosec B112 # skip it, scrub the other slots
                         continue
                     try:
                         new_value = s(value)
@@ -415,26 +546,28 @@ def guard(
             exc.__cause__ = None
             exc.__context__ = None
             exc.__suppress_context__ = True
+            _clear_locals(exc, done)
             return exc
 
-        def _error_for(exc: BaseException) -> BaseException:
+        def _error_for(exc: BaseException, done: tuple = ()) -> BaseException:
             """The exception to raise to the caller: the original in shadow mode, else a scrubbed SangopToolError
             (or, for a BaseException that is not an Exception, the same exception scrubbed in place)."""
             if pii_mode == "shadow" or isinstance(exc, (SangopBlocked, SangopToolError) + _PASS_THROUGH):
                 return exc
             if not isinstance(exc, Exception):
-                return _scrub_in_place(exc)
+                return _scrub_in_place(exc, done)
             text, _ = scrub_text(f"{exc}", _STATE.vault, pii_mode, _effective_kinds(kinds_t))
             etype = type(exc).__name__
             return SangopToolError(f"tool '{tool}' failed ({etype}): {text}"[:2000], etype)
 
-        def _fail(exc: BaseException, record: dict, counts: Counter, t0: float) -> BaseException:
+        def _fail(exc: BaseException, record: dict, counts: Counter, t0: float, done: tuple = ()) -> BaseException:
             _finish(record, counts, "error", t0, error_type=type(exc).__name__)
-            return _error_for(exc)
+            return _error_for(exc, done)
 
         def _iter_scrub(it: Any, record: dict, t0: float):
             counts: Counter = Counter()
             outcome, err, n = "incomplete", None, 0
+            own = getattr(it, "gi_frame", None)      # the tool's own generator frame, captured before it runs
             try:
                 for item in it:
                     out = _scrub(item, counts, record)
@@ -452,13 +585,14 @@ def guard(
                     _finish(record, counts, outcome, t0, items=n)
             if err is not None:
                 # M2: no raw value may stay in this frame's locals (Sentry-style tools read them from the traceback)
-                exc = _error_for(err)
-                err = it = item = out = None
+                exc = _error_for(err, _done_frame(it, own))
+                err = it = item = out = own = None
                 raise exc
 
         async def _aiter_scrub(it: Any, record: dict, t0: float):
             counts: Counter = Counter()
             outcome, err, n = "incomplete", None, 0
+            own = getattr(it, "ag_frame", None)      # the tool's own async generator frame, captured before it runs
             try:
                 async for item in it:
                     out = _scrub(item, counts, record)
@@ -476,9 +610,50 @@ def guard(
                     _finish(record, counts, outcome, t0, items=n)
             if err is not None:
                 # M2: no raw value may stay in this frame's locals (Sentry-style tools read them from the traceback)
-                exc = _error_for(err)
-                err = it = item = out = None
+                exc = _error_for(err, _done_frame(it, own))
+                err = it = item = out = own = None
                 raise exc
+
+        async def _await_scrub(aw: Any, record: dict, t0: float, levels: int) -> Any:
+            """Review of 26 Nov 2026, run 3 (H-C): a tool that is not an ``async def`` can still return an awaitable
+            (an async tool behind a plain decorator, an object with an async ``__call__``, a function returning a
+            coroutine). The guard awaits it here and masks the result; an exception from it is handled like in
+            ``async_wrapper``. At most ``levels`` awaitables in a row are awaited (the returned one plus one nested
+            level from a sync wrapper, one nested level from ``async_wrapper``); a deeper one cannot be scrubbed
+            safely, so it is closed and the call is blocked (fail closed)."""
+            err: Optional[BaseException] = None
+            owns: list = []
+            result: Any = None
+            deep: Any = None
+            try:
+                for _ in range(levels):
+                    owns.append((aw, _own_frame(aw)))   # captured before it runs (see _clear_locals)
+                    result = await aw
+                    if not inspect.isawaitable(result):
+                        break
+                    aw = result
+                else:
+                    deep, result = result, None
+            except BaseException as e:               # noqa: BLE001 - handled below, outside the except block (F7)
+                err = e
+            if err is not None:
+                done = tuple(f for o, own in owns for f in _done_frame(o, own))
+                exc = _fail(err, record, Counter(), t0, done)
+                err = aw = owns = result = done = None   # M2: no raw value in the frame's locals
+                raise exc
+            aw = owns = None
+            if deep is not None:
+                close = getattr(deep, "close", None)
+                if callable(close):
+                    try:
+                        close()
+                    except Exception:  # noqa: BLE001  # nosec B110 # the call is blocked either way
+                        pass
+                deep = close = None
+                _finish(record, Counter(), "blocked", t0, error_type="nested_awaitable")
+                raise SangopBlocked(f"Sangop blocked the result of '{tool}': it is an awaitable nested more than "
+                                    f"{levels} levels deep and cannot be masked")
+            return _after(result, record, t0)
 
         def _after(result: Any, record: dict, t0: float) -> Any:
             # Lazy results are wrapped so every item is scrubbed (audit finding H3).
@@ -507,20 +682,27 @@ def guard(
                 return _iter_scrub(fn(*bound.args, **bound.kwargs), record, t0)
             return gen_wrapper
 
-        if inspect.iscoroutinefunction(fn):
+        if inspect.iscoroutinefunction(fn) or inspect.iscoroutinefunction(getattr(fn, "__call__", None)):
+            # H-C (run 3): an object whose ``__call__`` is ``async def`` is wrapped as an async tool too
             @functools.wraps(fn)
             async def async_wrapper(*args: Any, **kwargs: Any) -> Any:
                 t0 = time.perf_counter()
                 bound, record = _before(args, kwargs)
                 err: Optional[BaseException] = None
+                coro = own = None
                 try:
-                    result = await fn(*bound.args, **bound.kwargs)
+                    coro = fn(*bound.args, **bound.kwargs)
+                    own = getattr(coro, "cr_frame", None)   # the tool's own coroutine frame, captured before it runs
+                    result = await coro
                 except BaseException as e:           # noqa: BLE001 - handled below, outside the except block (F7)
                     err = e
                 if err is not None:
-                    exc = _fail(err, record, Counter(), t0)
-                    err = bound = None               # M2: no raw value in the frame's locals
+                    exc = _fail(err, record, Counter(), t0, _done_frame(coro, own))
+                    err = bound = coro = own = None  # M2: no raw value in the frame's locals
                     raise exc
+                coro = own = None
+                if _is_awaitable(result):            # H-C: an async tool that returns an awaitable (one level)
+                    return await _await_scrub(result, record, t0, 1)
                 return _after(result, record, t0)
             return async_wrapper
 
@@ -537,6 +719,8 @@ def guard(
                 exc = _fail(err, record, Counter(), t0)
                 err = bound = None                   # M2: no raw value in the frame's locals
                 raise exc
+            if _is_awaitable(result):                # H-C: awaited and masked by the coroutine returned here
+                return _await_scrub(result, record, t0, 2)
             return _after(result, record, t0)
         return wrapper
 
