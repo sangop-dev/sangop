@@ -52,6 +52,7 @@ def _public_files() -> list:
               if p.is_file() and p.suffix in {".py", ".md", ".json", ".txt", ".yaml", ".yml"}]
     files += sorted((ROOT / "src" / "sangop").rglob("*.py"))
     files += _bench_files()
+    files += [ROOT / "docs" / "assets" / "demo.txt", ROOT / "scripts" / "make_demo_gif.py"]   # the README demo
     return files
 
 

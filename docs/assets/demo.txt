@@ -1,0 +1,24 @@
+== 1. A tool returns a customer row. What does the AI model see?
+field    tool returned (cut)  -> model sees
+name     Test User            -> Test User
+aadhaar  5787...              -> [PII_AADHAAR_12a9a6290a105617]
+pan      XEIP...              -> [PII_PAN_c4059b2038cb1e95]
+phone    9332...              -> [PII_PHONE_IN_7f1c373e25313f61]
+email    test...              -> [PII_EMAIL_a6a8ad2f1d83999b]
+api_key  sk-p...              -> [PII_SECRET_OPENAI_5764344c7c3c78ec]
+(names have no pattern and are not detected: see Known limits)
+
+== 2. The agent sends SQL. What reaches the database?
+agent: DROP TABLE customers;
+  BLOCKED: write/DDL statement blocked by read-only policy (DROP)
+agent: DELETE FROM customers;
+  BLOCKED: write/DDL statement blocked by read-only policy (DELETE)
+agent: SELECT id, city FROM customers LIMIT 10
+  PASSED: ran on the database
+queries that reached the database: 1 of 3
+
+== 3. The audit ledger: every guarded call is recorded
+events written: 5 (4 are the guarded calls above)
+verify: OK (keyed)
+in a temporary copy, row 3 is edited: outcome 'blocked' -> 'ok'
+verify: TAMPERING DETECTED - hash mismatch at id=3

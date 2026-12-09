@@ -1,13 +1,14 @@
 [project]
 name = "sangop"
-version = "2026.11.2"
+version = "2026.12.0"
 description = "Local, deterministic PII/secret scrubbing, SQL guarding and tamper-evident audit logs for AI agent tools (MCP/FastMCP). No network, no telemetry."
 readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE", "NOTICE"]
 requires-python = ">=3.10"
 dependencies = ["sqlglot>=28.5"]
-keywords = ["mcp", "fastmcp", "pii", "dpdp", "ai-security", "owasp-llm", "audit"]
+keywords = ["mcp", "fastmcp", "pii", "dpdp", "ai-security", "owasp-llm", "audit", "ai-agents", "llm-security",
+            "pii-redaction", "data-masking", "aadhaar", "pan", "sql-guard", "audit-log"]
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Programming Language :: Python :: 3",
@@ -18,6 +19,7 @@ classifiers = [
 fastmcp = ["fastmcp>=2"]
 policy = ["pyyaml>=6"]
 dev = ["pytest>=8", "fastmcp>=2", "pyyaml>=6", "httpx>=0.28", "bandit==1.9.4"]
+demo = ["pillow>=10.1"]   # developer tool only: scripts/make_demo_gif.py; Sangop never imports it
 
 [project.urls]
 Homepage = "https://github.com/sangop-dev/sangop"

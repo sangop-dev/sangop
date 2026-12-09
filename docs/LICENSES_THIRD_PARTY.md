@@ -97,6 +97,8 @@ Sangop itself is Apache-2.0. Declared dependencies (`pyproject.toml`): runtime `
 | hatchling | 1.33.0 | MIT | https://hatch.pypa.io/latest/ | build backend (`[build-system]`) |
 | httpx | 0.28.1 | BSD (variant not stated in metadata: verify) | https://github.com/encode/httpx | in the `dev` extra since 11 Nov 2026, for the MCP compatibility tests (brings `httpcore`, listed above); never installed with Sangop itself |
 
+| pillow | 13.0.0 | MIT-CMU | https://python-pillow.org | extra `demo`, added 30 Nov 2026, only for `scripts/make_demo_gif.py`; never installed with Sangop itself |
+
 ## Notes
 
 * **certifi (MPL-2.0)** is a transitive dependency of the HTTP stack that FastMCP brings in. MPL-2.0 is file-level copyleft: it only affects modifications to certifi's own files. Sangop does not bundle or modify it. It is not installed with the base package.

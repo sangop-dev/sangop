@@ -49,7 +49,8 @@ class PluginAPI:
     def set_detectors(self, source: _det.DetectorSource, *, name: str, version: str = "",
                       digit_run=None) -> None:
         """Replace the active rule set. ``source`` is a tuple of ``Detector`` or a zero-argument callable that
-        returns the current tuple (so a plugin can switch its own options). ``digit_run`` is the cheap pre-check
+        returns the current tuple (so a plugin can switch its own options). Any other iterable (a list) is copied
+        when installed: changing it later has no effect. ``digit_run`` is the cheap pre-check
         pattern for detectors with ``needs_digit=True`` (default: the basic ``[0-9]{4}``). At most one plugin may
         replace the rule set."""
         if _det._RULES["name"] != "basic":

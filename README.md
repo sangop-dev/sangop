@@ -1,6 +1,20 @@
+**Status: alpha** (early release; APIs may change - see [Stability and versioning](#stability-and-versioning)).
+
+Sangop is a local-first safety layer between AI agents and your databases and tools: it runs on your machine and makes no network connections of its own.
+
+```bash
+pip install sangop
+```
+
+![Terminal demo: invented customer values become tokens, DROP and DELETE statements are blocked, and an edited audit ledger row is detected](docs/assets/demo.gif)
+
+Try it yourself: `python examples/demo_india.py` (from a copy of this repository)
+
+[Known limits](#known-limits-open-core) | [SECURITY.md](SECURITY.md) | [SHARED_RESPONSIBILITY.md](SHARED_RESPONSIBILITY.md)
+
 # Sangop
 
-**Sangop open core 2026.11 · Sangop Pro 2026.11 (separate add-on with tuned Indian rules; not yet publicly available)**
+**Sangop open core 2026.12 · Sangop Pro 2026.12 (separate add-on with tuned Indian rules; not yet publicly available)**
 
 *Sangop (संगोप, from Sanskrit sam + gup, roughly "to guard well" - the name is an aim, not a promise).*
 
@@ -18,6 +32,19 @@ pip install sangop             # "sangop[fastmcp]" for the FastMCP integration
 
 **Tested on:** Linux and Windows with Python 3.10, 3.11, 3.12 and 3.13 in CI on every push, and on the maintainer's
 Windows laptop before each release.
+
+## Common questions
+
+**Isn't a read-only database user enough?** A read-only role is a good idea, and we recommend it. It stops writes,
+but it does not stop an agent from reading customer rows and passing Aadhaar, PAN or phone numbers, or API keys, on
+to the model. Sangop works on what the tool returns: it replaces the identifiers and secrets it recognises with tokens
+before the model sees them, blocks the destructive SQL its checks recognise as a second layer, and records each
+guarded call in a tamper-evident audit ledger. Use both.
+
+**Why not Microsoft Presidio (or another NER tool)?** They can work together. Sangop is a small, deterministic layer
+for MCP / FastMCP tools, focused on Indian identifiers, secrets and SQL, with no ML model to download. It does not
+detect names or addresses that have no pattern (see [Known limits](#known-limits-open-core)); if you need those, run
+an NER-based tool such as Presidio alongside Sangop.
 
 ## Before and after
 
@@ -62,7 +89,7 @@ ledger checks out. Set `SANGOP_LEDGER_KEY` (see `sangop keygen`) to make the led
   `sangop.configure()` has set a ledger path (the default path is `.sangop/audit.db`).
 - **No network, no telemetry.** It runs inside your process and opens no connections (`tests/test_no_network.py`).
 
-> **Status: 2026.11 alpha.** Engineering aid only.
+> **Status: 2026.12 alpha.** Engineering aid only.
 > **Not legal advice, and not a compliance guarantee.**
 > See [Shared responsibility](SHARED_RESPONSIBILITY.md) and the [Disclaimer](#disclaimer).
 
@@ -414,7 +441,7 @@ is blocked as row-folding; EXISTS, IN, ANY / ALL and a bracketed scalar sub-quer
 
 Sangop is built and maintained by Arvind Kumar, an independent founder in Raipur, India, who decides what it does and
 signs off every release. Development uses AI coding assistants under fixed rules: every change starts with a
-failing test; the full suite (about 2,670 tests) runs on Linux and Windows before a release; a separate AI-assisted
+failing test; the full suite (about 2,680 tests) runs on Linux and Windows before a release; a separate AI-assisted
 security review attacks each release candidate, and every fixed finding gets a regression test. None of this is a
 third-party audit; one is planned before any enterprise offering. You don't have to take our word for it: the code,
 the tests and the speed benchmark are all here. Run them, and try to break it ([SECURITY.md](SECURITY.md)).
@@ -560,6 +587,9 @@ myrules = "my_package.plugin:register"
 values). Plugins load on first use, not at import time. **Fail closed:** if an installed plugin fails to load, every
 detection call raises an error instead of falling back to the weaker basic rules, and a `configure(...)` option that no
 installed plugin accepts raises `TypeError`. `sangop selftest` reports the active rule set. Sangop Pro uses this hook.
+A rule set passed as a list is copied when it is installed (changing the list later has no effect; pass a callable
+to switch rules at run time). Text values shorter than 6 characters are never scanned, so no rule, a plugin's included,
+masks them.
 
 ## Policy packs
 

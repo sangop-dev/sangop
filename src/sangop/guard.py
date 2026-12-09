@@ -267,11 +267,12 @@ def selftest() -> dict:
     az = string.ascii_uppercase               # PAN-shaped canary is made at run time, never written in the file
     canary_pan = (_secrets.choice(az) + _secrets.choice(az) + _secrets.choice(az) + "P" + _secrets.choice(az)
                   + str(_secrets.randbelow(9000) + 1000) + _secrets.choice(az))
-    probe = f"canary {canary_aadhaar} {canary_pan}"
+    canary_email = "canary." + str(_secrets.randbelow(9000) + 1000) + "@" + "example.org"   # reserved domain
+    probe = f"canary {canary_aadhaar} {canary_pan} {canary_email}"
     tmp = Vault()
     out, counts = scrub_text(probe, tmp, "tokenize")
     sql_blocked = not check_sql("DROP TABLE users").allowed
-    ok = (canary_aadhaar not in out) and (canary_pan not in out) and sql_blocked
+    ok = (canary_aadhaar not in out) and (canary_pan not in out) and (canary_email not in out) and sql_blocked
     result = {"ok": ok, "pii_kinds": sorted(counts), "sql_drop_blocked": sql_blocked, "rules": rules_info()["name"]}
     _log("selftest", result)
     _STATE.selftest_done = True
@@ -468,16 +469,81 @@ def guard(
                     return v
                 return scrub_obj(v, _STATE.vault, pii_mode, k, Counter())[0]
 
+            def differs(a: Any, b: Any) -> bool:
+                try:
+                    return not (a is b or a == b)
+                except Exception:  # noqa: BLE001
+                    return True
+
+            def put(target: BaseException, name: str, value: Any, slot: Any = None) -> None:
+                """Set an attribute and read it back (L1): a ``__setattr__`` that refuses silently, a property
+                with a no-op setter or a slot must not leave the raw value; if nothing works, drop it."""
+                writers = [lambda: setattr(target, name, value), lambda: object.__setattr__(target, name, value)]
+                if slot is not None:
+                    writers.append(lambda: slot.__set__(target, value))
+                if name in getattr(target, "__dict__", {}):
+                    writers.append(lambda: target.__dict__.__setitem__(name, value))
+                for write in writers:
+                    try:
+                        write()
+                        if not differs(getattr(target, name), value):
+                            return
+                    except Exception:  # noqa: BLE001  # nosec B112 # best-effort scrub, try the next way
+                        continue
+                for drop in (lambda: target.__dict__.pop(name, None), lambda: object.__delattr__(target, name),
+                             lambda: slot.__delete__(target)):
+                    try:
+                        drop()
+                    except Exception:  # noqa: BLE001  # nosec B112 # best-effort drop, try the next way
+                        continue
+
+            def scrub_fields(target: BaseException) -> None:
+                """Every attribute in ``__dict__`` (``__notes__`` included) and every slot, scrubbed or dropped."""
+                for name, value in list(getattr(target, "__dict__", {}).items()):
+                    try:
+                        new_value = s(value)
+                    except Exception:  # noqa: BLE001
+                        # a value that cannot be scrubbed: drop the raw value, fail closed
+                        # (bandit B110, 16 Nov 2026: this `pass` used to leave the unscrubbed value in __dict__)
+                        target.__dict__.pop(name, None)
+                        continue
+                    put(target, name, new_value)
+                for klass in type(target).__mro__:
+                    declared = klass.__dict__.get("__slots__", ())
+                    for name in ([declared] if isinstance(declared, str) else declared):
+                        if name in ("__dict__", "__weakref__"):
+                            continue
+                        descriptor = klass.__dict__.get(name)
+                        try:
+                            value = (descriptor.__get__(target, type(target)) if descriptor is not None
+                                     else getattr(target, name))
+                        except Exception:  # noqa: BLE001 - an empty slot  # nosec B112 # skip it, scrub the others
+                            continue
+                        try:
+                            new_value = s(value)
+                        except Exception:  # noqa: BLE001
+                            new_value = None
+                        put(target, name, new_value, descriptor)
+
             group_type = getattr(builtins, "BaseExceptionGroup", None)
             if group_type is not None and isinstance(exc, group_type):
                 subs = [_error_for(e, done) for e in exc.exceptions]
                 msg = s(exc.message)
                 try:
                     new = exc.derive(subs)
-                    if new.message != msg:
-                        new = group_type(msg, subs)
+                    if (new.message != msg or len(new.exceptions) != len(subs)
+                            or any(a is not b for a, b in zip(new.exceptions, subs))):
+                        new = group_type(msg, subs)      # derive kept a raw message or raw parts
                 except Exception:  # noqa: BLE001 - a derive that fails: a plain group of the scrubbed parts
                     new = group_type(msg, subs)
+                # review of 3 Dec 2026 (N1): derive() may copy the group's own fields or its notes; the new group is
+                # scrubbed like any other exception (``args`` too, except the list of the already scrubbed parts)
+                try:
+                    new.args = tuple(a if isinstance(a, (list, tuple)) and len(a) == len(subs)
+                                     and all(x is y for x, y in zip(a, subs)) else s(a) for a in new.args)
+                except Exception:  # noqa: BLE001
+                    new = group_type(msg, subs)
+                scrub_fields(new)
                 new.__traceback__ = exc.__traceback__
                 _clear_locals(new, done)
                 new.__cause__ = None
@@ -485,64 +551,13 @@ def guard(
                 new.__suppress_context__ = True
                 return new
 
-            def differs(a: Any, b: Any) -> bool:
-                try:
-                    return not (a is b or a == b)
-                except Exception:  # noqa: BLE001
-                    return True
-
-            def put(name: str, value: Any, slot: Any = None) -> None:
-                """Set an attribute and read it back (L1): a ``__setattr__`` that refuses silently, a property
-                with a no-op setter or a slot must not leave the raw value; if nothing works, drop it."""
-                writers = [lambda: setattr(exc, name, value), lambda: object.__setattr__(exc, name, value)]
-                if slot is not None:
-                    writers.append(lambda: slot.__set__(exc, value))
-                if name in getattr(exc, "__dict__", {}):
-                    writers.append(lambda: exc.__dict__.__setitem__(name, value))
-                for write in writers:
-                    try:
-                        write()
-                        if not differs(getattr(exc, name), value):
-                            return
-                    except Exception:  # noqa: BLE001  # nosec B112 # best-effort scrub, try the next way
-                        continue
-                for drop in (lambda: exc.__dict__.pop(name, None), lambda: object.__delattr__(exc, name),
-                             lambda: slot.__delete__(exc)):
-                    try:
-                        drop()
-                    except Exception:  # noqa: BLE001  # nosec B112 # best-effort drop, try the next way
-                        continue
-
             try:
                 exc.args = tuple(s(a) for a in exc.args)
             except Exception:  # noqa: BLE001
                 exc.args = ()
             if isinstance(exc, SystemExit) and isinstance(exc.code, str):
                 exc.code = s(exc.code)
-            for name, value in list(getattr(exc, "__dict__", {}).items()):
-                try:
-                    new_value = s(value)
-                except Exception:  # noqa: BLE001
-                    # a value that cannot be scrubbed: drop the raw value, fail closed
-                    # (bandit B110, 16 Nov 2026: this `pass` used to leave the unscrubbed value in __dict__)
-                    exc.__dict__.pop(name, None)
-                    continue
-                put(name, new_value)
-            for klass in type(exc).__mro__:
-                declared = klass.__dict__.get("__slots__", ())
-                for name in ([declared] if isinstance(declared, str) else declared):
-                    if name in ("__dict__", "__weakref__"):
-                        continue
-                    descriptor = klass.__dict__.get(name)
-                    try:
-                        value = descriptor.__get__(exc, type(exc)) if descriptor is not None else getattr(exc, name)
-                    except Exception:  # noqa: BLE001 - an empty slot  # nosec B112 # skip it, scrub the other slots
-                        continue
-                    try:
-                        new_value = s(value)
-                    except Exception:  # noqa: BLE001
-                        new_value = None
-                    put(name, new_value, descriptor)
+            scrub_fields(exc)
             exc.__cause__ = None
             exc.__context__ = None
             exc.__suppress_context__ = True

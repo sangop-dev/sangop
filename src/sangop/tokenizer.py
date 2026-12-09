@@ -226,6 +226,12 @@ def _data_uri_media(m: "re.Match[str]", mode: str, ctx: _Ctx) -> Optional[Tuple[
                            raw=raw), hit[0]
 
 
+def _has_data_scheme(s: str) -> bool:
+    """True if ``s`` may hold a ``data:`` URI, in any letter case (``DATA_URI_RE`` ignores case). The case-folded
+    copy is made only when the string has a ':' (speed)."""
+    return ":" in s and "data:" in s.casefold()
+
+
 def _media_str(text: str, vault: Vault, mode: str, kinds: Optional[tuple], counts: Counter, ctx: _Ctx) -> Any:
     """A string that IS long base64 media, or that CONTAINS data: URIs or base64 media pieces (M0-1).
     ``_NOT_MEDIA`` if none. Text around a media piece is still scanned for PII; the piece itself never is."""
@@ -242,7 +248,7 @@ def _media_str(text: str, vault: Vault, mode: str, kinds: Optional[tuple], count
             replace, kind = _media_b64(text, None, mode, ctx, hint=hit)
             return _media_placeholder(kind) if replace else text
     pieces: list = []                                            # (start, end, replace?, kind)
-    if "ata:" in text or "ATA:" in text:
+    if _has_data_scheme(text):
         for m in _media.DATA_URI_RE.finditer(text):
             got = _data_uri_media(m, mode, ctx)
             if got is not None:
@@ -361,8 +367,8 @@ def _set_attr(target: Any, name: str, value: Any) -> None:
 def _walk(obj: Any, vault: Vault, mode: str, kinds: Optional[tuple], counts: Counter, depth: int, seen: set,
           ctx: _Ctx) -> Any:
     if isinstance(obj, str):
-        # before any text scan; a string shorter than MIN_B64_CHARS without "data:" can hold no media (speed)
-        if len(obj) >= _media.MIN_B64_CHARS or "ata:" in obj or "ATA:" in obj:
+        # before any text scan; a string shorter than MIN_B64_CHARS without "data:" (any case) can hold no media
+        if len(obj) >= _media.MIN_B64_CHARS or _has_data_scheme(obj):
             found = _media_str(obj, vault, mode, kinds, counts, ctx)
             if found is not _NOT_MEDIA:
                 return found

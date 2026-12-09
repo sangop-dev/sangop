@@ -210,7 +210,7 @@ _PEM_KEY = re.compile(
     r")"
 )
 
-# E-mail addresses (TASK-046b). A regex with unbounded runs is quadratic on long dotted text without a valid address,
+# E-mail addresses. A regex with unbounded runs is quadratic on long dotted text without a valid address,
 # and a bounded one (2026.11.2 first build) fails open: a local part over 64 characters or more than 10 labels was not
 # masked, or only partly. This scanner finds the same spans as the regex in ``_EmailScanner.pattern`` in linear time:
 # for each "@" it takes the run of local-part characters on its left and the run of domain characters on its right.
@@ -362,7 +362,7 @@ BASIC_DETECTORS: Tuple[Detector, ...] = (
              re.compile(r"(?<![A-Za-z0-9])(?:[0-9]" + _G + r"?){12,18}[0-9](?![A-Za-z0-9])"),
              validator=_card_ok, needs_digit=True, priority=82),
     Detector("EMAIL", "pii",
-             # linear scanner, no length limits (TASK-046b): a long local part or many labels is masked in full
+             # linear scanner, no length limits: a long local part or many labels is masked in full
              _EmailScanner(),  # type: ignore[arg-type]
              hint="@", priority=65),
     Detector("UPI", "pii",
@@ -387,6 +387,10 @@ _RULES: dict = {}
 
 
 def _install(source: DetectorSource, name: str, version: str, digit_run: "re.Pattern[str]") -> None:
+    """A callable source is read on every call; any other source (a list, for example) is copied into a tuple
+    here, so a later change to that list has no effect (the plans built from it are cached)."""
+    if not callable(source):
+        source = tuple(source)
     _RULES.clear()
     _RULES.update(source=source, name=name, version=version, digit_run=digit_run)
 

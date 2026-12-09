@@ -3,6 +3,16 @@
 All notable changes to the open-core `sangop` package. Versions are dates: `YEAR.MONTH.PATCH` (a new release
 every month or so; Sangop Pro, a separate add-on, follows the same numbering). Pre-release (alpha).
 
+## 2026.12.0 (2026-12-10)
+
+- Docs: README states alpha status and answers two common questions (read-only database roles, using an NER tool alongside); package metadata adds search keywords.
+- Media: `data:` URIs are recognised in any letter case (for example `DaTa:image/png;base64,...`), also in short strings.
+- Exceptions: custom exception groups whose `derive()` copies their own fields or notes are scrubbed too.
+- SQL guard: names inside `pg_catalog.`-qualified calls are checked as written (for example `pg_catalog.lower(ucase(x))` is refused like `lower(ucase(x))`).
+- Plugins: a rule set passed as a list is copied when installed (later changes to the list have no effect).
+- Self-test: the canary also checks that e-mail addresses are masked.
+- CI: GitHub Actions `checkout` and `setup-python` updated to releases that run on Node 24 (still pinned to full commit SHAs); the release workflow leaves out the machine-calibrated 20 MB timing test, which CI still runs on every push.
+
 ## 2026.11.2 (2026-11-26)
 
 - **Security:** Security fixes from our internal AI-assisted review (19 Nov 2026): e-mail detection now uses a linear-time scanner and UPI detection uses bounded matching, so very long dotted text can no longer slow the guard (denial of service, no data exposure); masked errors no longer keep raw values in built-in exception groups, traceback locals, or unusual exception attributes. Upgrade recommended.

@@ -637,20 +637,36 @@ def _strip_builtin_schema(stmt: exp.Expression, dialect: Optional[str]) -> exp.E
         if not isinstance(func, exp.Anonymous):
             return func
         name = _func_name(func)
-        node: exp.Expression = exp.Anonymous(this=name, expressions=list(func.expressions))
+        originals = list(func.expressions)
+        node: exp.Expression = exp.Anonymous(this=name, expressions=originals)
         budget[0] -= 1
         try:                                       # the node sqlglot builds for the plain name (Pad, Format, ...)
             if budget[0] < 0:                      # past the budget the plain unknown call is kept (each rule
                 raise ValueError("budget")         # also reads names); this only avoids re-parsing work
-            args = ", ".join(a.sql(dialect=dialect) for a in func.expressions)
-            parsed = sqlglot.parse_one(f"{name}({args})", read=dialect)
+            # review of 3 Dec 2026 (run7-L1): only the call is parsed again, with placeholders for its arguments;
+            # the original argument nodes then go back in their places, so their names as written (ucase,
+            # array_join, year, ...) and positions in the query stay. If a placeholder does not come back exactly
+            # once, the plain unknown call is kept.
+            holders = [f"__sangop_arg{i}" for i in range(len(originals))]
+            parsed = sqlglot.parse_one(f"{name}({', '.join(holders)})", read=dialect)
             if isinstance(parsed, exp.Func):
-                node = parsed
-        except Exception:  # nosec B110 # keeps the plain unknown call, which every rule still reads by name
-            pass
-        for part in node.walk():                    # positions would point into another text
-            for key in ("line", "col", "start", "end"):
-                part.meta.pop(key, None)
+                for part in parsed.walk():                  # positions would point into another text
+                    for key in ("line", "col", "start", "end"):
+                        part.meta.pop(key, None)
+                found: dict = {}
+                for part in parsed.walk():
+                    if isinstance(part, (exp.Column, exp.Var)) and part.name in holders and not (
+                            isinstance(part, exp.Column) and part.args.get("table")):
+                        found.setdefault(part.name, []).append(part)
+                    elif isinstance(part, exp.Identifier) and part.name in holders and not isinstance(
+                            part.parent, exp.Column):
+                        found.setdefault(part.name, []).append(None)    # an unexpected place: do not use
+                if all(len(found.get(h, ())) == 1 and found[h][0] is not None for h in holders):
+                    for h, arg in zip(holders, originals):
+                        found[h][0].replace(arg)
+                    node = parsed
+        except Exception:  # noqa: BLE001 - keeps the plain unknown call, which every rule still reads by name
+            node = exp.Anonymous(this=name, expressions=originals)
         node.meta[_WRITTEN_KEY] = name
         return node
 

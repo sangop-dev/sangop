@@ -3,3 +3,4 @@
 *.sha256 text eol=lf
 *.jsonl text eol=lf
 *.png binary
+*.gif binary
