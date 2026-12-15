@@ -1,6 +1,6 @@
 # MCP compatibility notes (spec 2026-07-28)
 
-Status of this page: **tested on 23 Oct 2026 and re-checked on 25 Oct 2026** (both are the newest releases on PyPI that day: mcp 2.3.0, fastmcp 4.1.3; plus the SDK's own `MCPServer` class, added on 25 Oct) against the versions listed below, on synthetic data. It describes what we ran, not a promise for other versions. Spec facts come from the official changelog: <https://modelcontextprotocol.io/specification/2026-07-28/changelog>. Sangop is a library (`@sangop.guard`) that wraps a tool function; it does not speak MCP itself, so most protocol changes reach it only through the MCP SDK you use.
+Status of this page: **tested on 23 Oct 2026 and re-checked on 25 Oct 2026** (both are the newest releases on PyPI that day: mcp 2.3.0, fastmcp 4.1.3; plus the SDK's own `MCPServer` class, added on 25 Oct) against the versions listed below, on synthetic data. It describes what we ran, not a promise for other versions. Spec facts come from the official changelog: <https://modelcontextprotocol.io/specification/2026-07-28/changelog>. Sangop is a library: `@sangop.guard` wraps a tool function and does not speak MCP, so most protocol changes reach it only through the MCP SDK you use. The experimental `sangop wrap` proxy does read MCP stdio messages (it checks every server response except answers to `initialize`, `ping`, `tools/list`, `prompts/list`, `resources/list` and `resources/templates/list`); it is not covered by the compatibility tests on this page yet.
 
 ## What we ran
 

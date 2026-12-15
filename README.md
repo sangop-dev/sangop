@@ -6,7 +6,7 @@ Sangop is a local-first safety layer between AI agents and your databases and to
 pip install sangop
 ```
 
-![Terminal demo: invented customer values become tokens, DROP and DELETE statements are blocked, and an edited audit ledger row is detected](docs/assets/demo.gif)
+![Terminal demo: invented customer values become tokens, DROP and DELETE statements are blocked, and an edited audit ledger row is detected](https://raw.githubusercontent.com/sangop-dev/sangop/main/docs/assets/demo.gif)
 
 Try it yourself: `python examples/demo_india.py` (from a copy of this repository)
 
@@ -14,15 +14,60 @@ Try it yourself: `python examples/demo_india.py` (from a copy of this repository
 
 # Sangop
 
-**Sangop open core 2026.12 · Sangop Pro 2026.12 (separate add-on with tuned Indian rules; not yet publicly available)**
-
 *Sangop (संगोप, from Sanskrit sam + gup, roughly "to guard well" - the name is an aim, not a promise).*
 
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 [![Python 3.10 to 3.13](https://img.shields.io/badge/python-3.10%20%7C%203.11%20%7C%203.12%20%7C%203.13-blue.svg)](pyproject.toml)
 
-**A local, deterministic trust boundary between AI agents and your tools, built for Indian identifiers and DPDP
-evidence.**
+**A local, deterministic guard for the AI-agent tools you wrap with `@guard` (and, experimentally, for the results of
+stdio MCP servers via `sangop wrap`), built for Indian identifiers: it masks the identifiers and secrets it recognises
+in results, blocks risky SQL in the query argument you name, and, after `sangop.configure()`, keeps a hash-chained audit
+log of what was masked and which SQL was blocked (counts and reason codes, not the masked values).**
+
+## Try it in 10 minutes
+
+Sangop is alpha. The demo uses synthetic values, a temporary folder and no network:
+
+```bash
+pip install sangop
+sangop demo     # masking, SQL blocking and the audit ledger in one command
+```
+
+Then wrap your own tool: see [Protect an MCP tool](#protect-an-mcp-tool) (FastMCP example).
+
+Recipes for FastMCP, PostgreSQL, MySQL and MCP servers you did not write: [docs/recipes/](docs/recipes/).
+
+## Trust facts
+
+- Tokens are keyed HMAC-SHA256 values, not a plain hash. The key is 32 random bytes made for each process/session
+  and kept in memory; a token shows 16 hex characters of the HMAC (more on a collision). Same value in the same
+  session gives the same token ([tokenizer.py](https://github.com/sangop-dev/sangop/blob/main/src/sangop/tokenizer.py)).
+- Releases are built by GitHub Actions and published to PyPI with Trusted Publishing; the publish action
+  (`pypa/gh-action-pypi-publish`) adds Sigstore attestations ([release workflow](https://github.com/sangop-dev/sangop/blob/main/.github/workflows/release.yml)).
+  From 2026.12.1, an SBOM (CycloneDX) is attached to each release run as a build artifact (GitHub keeps run
+  artifacts for a limited time).
+- No network connections by design ([tests/test_no_network.py](https://github.com/sangop-dev/sangop/blob/main/tests/test_no_network.py)). No ML model in the hot path.
+- Audit ledger rows carry `ts_utc`. The chain is HMAC-SHA256 when `SANGOP_LEDGER_KEY` is set and plain SHA-256
+  otherwise, and `sangop audit verify` says which ([audit.py](https://github.com/sangop-dev/sangop/blob/main/src/sangop/audit.py)).
+  `sangop audit export` (JSON Lines) and `sangop audit summary` read it without changing it; Sangop never deletes
+  rows, rotation is yours ([Audit ledger](docs/AUDIT_LEDGER.md)).
+- Security advisories are published on GitHub, for example
+  [GHSA-vrxg-3hp7-xr84](https://github.com/sangop-dev/sangop/security/advisories/GHSA-vrxg-3hp7-xr84).
+
+## Security model and known limits (short)
+
+- Tools wrapped with `@guard` are covered. Other tools can be covered with the experimental `sangop wrap` proxy
+  (results only, stdio only); without it they are not.
+- What a tool returns is scrubbed; the arguments the agent sends are not.
+- Detection is patterns plus checksums: formats it does not know pass through unchanged.
+- The SQL guard is a second layer behind a least-privilege, read-only database role, not a replacement for it
+  ([what it blocks and what it does not do](docs/SQL_GUARD.md)).
+- PostgreSQL and SQLite are tested in depth; MySQL/MariaDB and other dialects are experimental.
+- Images, PDFs, Office files and audio are blocked by default, not scanned.
+- The audit ledger is a local SQLite file that Sangop never trims: export, rotate and keep it as your own rules
+  require ([Audit ledger: retention and rotation](docs/AUDIT_LEDGER.md#retention-and-rotation)).
+- The token vault is per process and in memory: another process or server instance cannot reverse its tokens.
+- Full details: [Security model](#security-model-read-before-use) and [Known limits](#known-limits-open-core).
 
 ## Install
 
@@ -39,12 +84,14 @@ Windows laptop before each release.
 but it does not stop an agent from reading customer rows and passing Aadhaar, PAN or phone numbers, or API keys, on
 to the model. Sangop works on what the tool returns: it replaces the identifiers and secrets it recognises with tokens
 before the model sees them, blocks the destructive SQL its checks recognise as a second layer, and records each
-guarded call in a tamper-evident audit ledger. Use both.
+guarded call in a hash-chained (tamper-evident with a key and anchor) audit ledger. Use both.
 
-**Why not Microsoft Presidio (or another NER tool)?** They can work together. Sangop is a small, deterministic layer
-for MCP / FastMCP tools, focused on Indian identifiers, secrets and SQL, with no ML model to download. It does not
-detect names or addresses that have no pattern (see [Known limits](#known-limits-open-core)); if you need those, run
-an NER-based tool such as Presidio alongside Sangop.
+**Why not an NER-based PII tool?** They can work together. NER-based PII tools find names, places and other
+entities with machine-learning models, and they are good at free text. Sangop is a small, deterministic layer for
+MCP / FastMCP tools: it finds structured Indian identifiers and secrets with patterns plus checksums, runs without a
+model, and adds a SQL guard and a hash-chained (tamper-evident with a key and anchor) audit ledger. It does not detect
+names or addresses that have no
+pattern (see [Known limits](#known-limits-open-core)); if you need those, run an NER-based PII tool alongside Sangop.
 
 ## Before and after
 
@@ -69,7 +116,7 @@ except sangop.SangopBlocked as e:
 <!-- readme-example:output -->
 ```text
 [{'id': 7, 'aadhaar': '[PII_AADHAAR_8bd40a00a823b4c5]'}]
-Sangop blocked this query: write/DDL statement blocked by read-only policy (DELETE)
+[SQL_WRITE_BLOCKED] Sangop blocked this query: write/DDL statement blocked by read-only policy (DELETE)
 $ sangop audit verify --db demo_audit.db
 OK (unkeyed): 3 event(s) checked. Ledger is UNKEYED (plain SHA-256 chain, no SANGOP_LEDGER_KEY): edits that recompute the chain and cut-off last rows (truncation) are NOT detected.
 anchor: 3:932dccc86c1429cf7924cb5ced927d353422a30cd4e35c325d5723a89fc53332
@@ -97,8 +144,10 @@ ledger checks out. Set `SANGOP_LEDGER_KEY` (see `sangop keygen`) to make the led
 
 It sits inside your MCP / FastMCP tool server, between the agent and your database or other tools. One decorator is
 designed to keep the personal data and secrets it recognises from reaching the model, blocks the destructive or bulk
-SQL its checks recognise (on by default), and writes a tamper-evident audit log of what it masked, blocked or let
-through. It helps reduce risk; it does not catch everything - see [Known limits](#known-limits-open-core).
+SQL its checks recognise (on by default), and writes a hash-chained audit ledger of what it masked, blocked or let
+through (tamper-evident when `SANGOP_LEDGER_KEY` is set and you keep the anchor; without a key, edits that recompute
+the chain or cut the last rows are not detected). It helps reduce risk; it does not catch everything - see
+[Known limits](#known-limits-open-core).
 
 - **Local and deterministic.** Runs in-process. **It makes no network connections and sends no telemetry** (checked
   by `tests/test_no_network.py`, which blocks sockets while the library runs). No LLM in the hot path: compiled
@@ -220,6 +269,33 @@ What happens on each call:
    HMAC-SHA256 chain; without a key `sangop audit verify` says the ledger is **unkeyed**. `sangop keygen` prints a
    suitable random key (see CLI). See Known limits.
 
+**The token vault.** Tokens are turned back into real values through a vault in your process's memory
+(`sangop.get_vault()`; `sangop.configure()` starts a new one). It grows by one entry for each new distinct value it
+tokenizes; `len(sangop.get_vault())` says how many it holds. Call `sangop.get_vault().clear()` between independent
+sessions (for example when one user's conversation ends and the next one starts). Tokens given out before `clear()`
+can no longer be revealed: `detokenize_params` leaves them as tokens. To cap its memory, set
+`sangop.configure(vault_max_entries=10_000)` (default `None`: no cap, as before). Once the vault holds that many
+values, values already in it keep their token, every new value is **redacted** (`[REDACTED_<KIND>]`, it cannot be
+revealed) until `clear()`, and one `vault_full` ledger event is written. `sangop wrap --vault-max-entries N` does the
+same in the proxy.
+
+## Protecting a server you did not write (experimental proxy)
+
+`sangop wrap` starts one stdio MCP server (Python, TypeScript, Go, ...) as a child process and sits between it and
+your MCP host. It checks every response from the server (results of `tools/call`, `resources/read`, `prompts/get`,
+`tasks/result` and `tasks/get`, their JSON-RPC errors, and an answer to an id the host never sent) with the same
+open-core detectors and media rules as `@guard`, except answers to `initialize`, `ping`, `tools/list`, `prompts/list`, `resources/list` and `resources/templates/list`. It writes one
+`proxy_tool_result` ledger event per checked response (counts by kind, never values; default
+ledger `.sangop/proxy_audit.db`). The default mode is `shadow` (forwards everything unchanged and only counts);
+`--mode enforce` sends the masked results. Arguments the agent sends are **not** scrubbed and the SQL guard does not
+run in the proxy. In a Claude Desktop or Cursor config, put `sangop` in front of the server's own command:
+
+```json
+{"mcpServers": {"support": {"command": "sangop", "args": ["wrap", "--", "python", "server.py"]}}}
+```
+
+Details and limits: [MCP servers you did not write](docs/recipes/third-party-and-typescript-servers.md).
+
 ## Recommended adoption path (low risk)
 
 1. `sangop scan .` - offline scan of your own code; changes nothing.
@@ -230,11 +306,14 @@ What happens on each call:
 
 ```bash
 sangop scan PATH            # find secrets/PII in YOUR OWN files (masked output, exit 1 on secrets)
-sangop sql-check "SQL"      # check one statement against the policy
-sangop audit verify         # detect tampering in .sangop/audit.db (prints an anchor; use --anchor ID:HASH later)
+sangop sql-check "SQL"      # check one statement against the policy (prints a reason code when blocked)
+sangop audit verify         # check the hash chain of .sangop/audit.db (prints an anchor; use --anchor ID:HASH later)
 sangop audit tail -n 20
+sangop audit export --since 2026-12-01 --out ledger.jsonl   # every row as JSON Lines (read-only open)
+sangop audit summary        # counts: events, PII by kind, SQL blocks by reason code, verify status (--json)
 sangop keygen               # print a random 32-byte ledger key (64 hex characters); writes no file
 sangop selftest             # canary test with synthetic values; also prints which rule set is active
+sangop wrap -- python server.py   # EXPERIMENTAL stdio proxy for one MCP server (shadow by default; --mode enforce)
 ```
 
 `sangop keygen` prints only the key on stdout and a short safety note on stderr. It never writes the key to a
@@ -248,13 +327,20 @@ $env:SANGOP_LEDGER_KEY = (sangop keygen)
 Anyone who has the key can write valid ledger rows, so treat it like a password. If you lose it, older keyed rows
 can no longer be verified with a new key.
 
-## Measured on the dev machine (v0.1, Python 3.13, synthetic data)
+## Measured on the dev machine (2026.12.1, Python 3.12, synthetic data, 14 Dec 2026)
+
+`python bench/bench.py`, three runs on a 2-core laptop (AMD A9-9420e, Windows 10) on mains power with no tests
+running; p50 is the middle of the three runs, p99 is the range seen (p99 moves a lot with other programs on the
+machine).
 
 | Operation | p50 | p99 |
 |---|---|---|
-| scrub one sentence | ~0.06 ms | ~0.14 ms |
-| `check_sql` one query | ~0.3-0.5 ms | ~1.2 ms |
-| full guard, 20-row result with ~80 PII values, with ledger | ~2.5 ms | ~5.4 ms |
+| scrub one sentence | ~0.10 ms | 0.5-3.6 ms |
+| `check_sql` one query | ~2.4 ms | 6.3-39.6 ms |
+| full guard, 20-row result with ~80 PII values, no ledger | ~10.0 ms | 19.0-32.8 ms |
+| full guard, 20-row result with ~80 PII values, with ledger | ~10.7 ms | 22.6-78.9 ms |
+
+The earlier numbers here (v0.1, Python 3.13) came from an older version and another setup; they are not comparable.
 
 **Long texts (same machine, indicative).** `find_all` used to compare every candidate with every kept finding,
 which is quadratic: a 260 KB text with 20,000 phone numbers took about 9.3 s (a 280 KB text with grouped numbers about
@@ -317,11 +403,13 @@ How to read these numbers:
 
 The benchmark is authored by this project and its generator knows the checksum rules, so treat it as a regression
 and comparison aid, not a promise about your data. Speed and memory on one machine (indicative, not a performance
-claim): about 0.03-0.07 ms per example for the detector loop, about 35 MB peak RAM including imports.
+claim, 14 Dec 2026, the laptop above on mains power): `score.py --detector sangop` reports about 0.54 ms per
+example on the main dataset (detector plus the script's own file reading) and the process peaks at about 36 MB of
+RAM including imports (Windows peak working set). The main dataset scores were re-run that day and are unchanged.
 
 Measured on a synthetic dataset authored by this project; real-world results will differ.
 
-## Security model (read this first)
+## Security model (read before use)
 
 Sangop is a **second layer**, not the first. The real defence for your database is its own **read-only database
 user**, restricted to the tables, schemas and rows that the agent may see (row-level security, a separate
@@ -337,8 +425,9 @@ Set a **`statement_timeout`** (and a row/memory limit) on the database account: 
 default (`SqlPolicy(allow_recursive=True)` to allow it), but it cannot stop every query that is merely expensive,
 for example `SELECT count(*) FROM generate_series(1, 1000000000000)` or a large cartesian join.
 
-A separate security review of 0.1.3 (October 2026, synthetic data only; done by the project's own AI research
-assistant, **not** a third-party audit) found six issues that are fixed in 0.1.4: scrubbing skipped some return types, error messages and
+A separate security review of the pre-release (private) versions 0.1.3 and 0.1.4, before the first public release
+2026.11.0 (October 2026, synthetic data only; done by the project's own AI research assistant, **not** a third-party
+audit), found six issues in 0.1.3 that are fixed in 0.1.4: scrubbing skipped some return types, error messages and
 generators; bulk-extraction and tenant-filter checks could be bypassed; dangerous functions were not blocked. Each
 has a regression test in `tests/test_security_regressions.py`. A re-review of 0.1.4 closed four of them and found
 two partial (unknown custom objects, `ARRAY(subquery)` and `*_object_agg` folding) plus two small ones (configuration
@@ -441,13 +530,18 @@ is blocked as row-folding; EXISTS, IN, ANY / ALL and a bracketed scalar sub-quer
 
 Sangop is built and maintained by Arvind Kumar, an independent founder in Raipur, India, who decides what it does and
 signs off every release. Development uses AI coding assistants under fixed rules: every change starts with a
-failing test; the full suite (about 2,680 tests) runs on Linux and Windows before a release; a separate AI-assisted
+failing test; the full suite (about 2,900 test cases from 742 test functions, many parametrised; counted in this
+repository on 15 Dec 2026) runs on Linux and Windows before a release; a separate AI-assisted
 security review attacks each release candidate, and every fixed finding gets a regression test. None of this is a
 third-party audit; one is planned before any enterprise offering. You don't have to take our word for it: the code,
 the tests and the speed benchmark are all here. Run them, and try to break it ([SECURITY.md](SECURITY.md)).
 
+A separate paid add-on (Sangop Pro) is planned; it is not available yet.
+
 ## Known limits (open core)
 
+- **The SQL guard is not a permission system and does not know your data.** What it blocks (with reason codes and an
+  example each) and what it does not do: [docs/SQL_GUARD.md](docs/SQL_GUARD.md).
 - **Basic rules only: ASCII digits and the common written forms (measured on 5 Nov 2026 with synthetic values).**
   Found: an Aadhaar as 12 digits or as 4-4-4 groups with one space or one hyphen; an Indian mobile as 10 digits or as
   5-5 groups with one space or one hyphen, optionally after `+91`, `91` or `0`; a card with one space or one hyphen
@@ -481,7 +575,8 @@ the tests and the speed benchmark are all here. Run them, and try to break it ([
   (`SECRET_TELEGRAM_BOT`) and JWTs (`SECRET_JWT`). **Anything else is not recognised as a secret**, for example
   AWS *secret* access keys, Stripe keys (`sk_live_...`), Azure storage keys, Hugging Face tokens, generic
   high-entropy strings, and passwords inside connection strings (`postgres://user:password@host/db`; part of such
-  a string may be masked as an e-mail address by chance, the password is not detected as a secret).
+  a string may be masked as an e-mail address by chance, the password is not detected as a secret). A secret in
+  such a format in a tool result reaches the model unchanged (pinned by a test).
 - **Images, PDFs, Office files and audio are not scanned for personal data** (no OCR, no document parsing): an
   Aadhaar card photographed or scanned into a PNG or PDF is not recognised. By default they are blocked
   (`media_mode="block"`); `"allow"` passes them unscanned and logs a `media_unscanned` event. Recognition is by the
@@ -516,12 +611,22 @@ the tests and the speed benchmark are all here. Run them, and try to break it ([
 - Tokens live in process memory and can be reversed only by the process that made them; with several
   server instances a token from another instance stays a token (nothing leaks, but a tool that needs the real
   value will not get it). See [MCP compatibility notes](docs/MCP_COMPAT.md) (spec 2026-07-28: what was tested, what was not).
-- There is no stdio/HTTP proxy wrapper: protection applies to functions decorated with `@guard`.
+- The `sangop wrap` proxy is **experimental**: stdio servers only (no HTTP or SSE), one server per proxy. It checks
+  responses only: the arguments the agent sends are not scrubbed and not detokenized, and there is no SQL guard in
+  the proxy. Every response from the server is checked (also `tasks/result` and `tasks/get` of a task-augmented
+  `tools/call`, `prompts/get`, and an answer whose id the host never sent), except answers to a short list:
+  `initialize`, `ping`, `tools/list`, `prompts/list`, `resources/list` and `resources/templates/list` (tool descriptions and schemas there pass unchanged). Requests and notifications from the server
+  to the host (for example `notifications/message`) pass unchanged. The server's **stderr** passes through unchanged
+  and is not checked (hosts often write it to a log file). In enforce mode a response is rebuilt from the parsed
+  message (top-level keys other than `jsonrpc`, `id`, `result` and `error` are dropped), a server line that is not
+  JSON is dropped, and a line over 16 MiB is replaced by a JSON-RPC error. Tokens are per proxy process. It has not yet been tested
+  inside a real MCP host. Functions decorated with `@guard` are covered without it.
 - **Detokenization is limited by token kind, not by caller.** `detokenize_kinds` decides which kinds a tool may
   see, but any `@guard`-ed tool that lists the parameter and the kind can reveal a token minted for another
   tool in the same process. Each reveal is in the ledger (`detokenize` event); `detokenize_kinds="*"` opens everything
   and is flagged. Binding a token to the tool or purpose that may receive it is not built.
-- **The audit ledger is tamper-*evident*, not tamper-*proof*.** Without `SANGOP_LEDGER_KEY` the chain is a plain
+- **The audit ledger is not tamper-*proof*.** It is hash-chained, and tamper-*evident* when `SANGOP_LEDGER_KEY` is
+  set and you keep the anchor. Without `SANGOP_LEDGER_KEY` the chain is a plain
   SHA-256 chain: someone who can write the SQLite file can edit rows and recompute every later hash, and `verify`
   can only tell you the ledger is **unkeyed**. With a key, recomputing is detected, but cutting off the newest
   rows still is not: keep the printed `anchor` (id and hash of the newest row) somewhere the writer cannot reach
@@ -536,7 +641,8 @@ the tests and the speed benchmark are all here. Run them, and try to break it ([
   its tools (MITRE ATT&CK T1700, "AI-Enabled Exfiltration") passes through unchanged. What Sangop can still do in that
   situation is limited to its own checks: masked values stay masked, blocked SQL stays blocked, and the ledger records
   the calls.
-- **The token vault is in the memory of your process.** An attacker who can read that process's memory (or run code in
+- **The token vault is in the memory of your process** and grows with each new distinct value unless you set
+  `vault_max_entries` or call `get_vault().clear()` (see "The token vault" above). An attacker who can read that process's memory (or run code in
   it) on the same host can read the original values; Sangop does not defend against that. Tokens only keep values away
   from the model, not from the machine that runs the tools.
 - **Authentication and transport are not Sangop's job.** Who may call a tool, and whether the connection is

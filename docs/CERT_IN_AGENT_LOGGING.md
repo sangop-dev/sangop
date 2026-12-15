@@ -39,8 +39,9 @@ retention period for such a record.
 
 - It records only the calls that go through `@sangop.guard`, not everything an agent does, and not LLM API traffic.
 - It does no real-time monitoring, alerting, rate limiting or cloud audit logging.
-- The ledger is **tamper-evident, not tamper-proof**: someone with write access to the file and the key can rewrite
-  it. It sets no retention period; keeping, copying and deleting the file is the operator's job.
+- The ledger is hash-chained, **not tamper-proof**. It is tamper-evident when `SANGOP_LEDGER_KEY` is set and you keep
+  the anchor (without a key, edits that recompute the chain or cut the last rows are not detected); someone with write
+  access to the file and the key can rewrite it. It sets no retention period; keeping, copying and deleting the file is the operator's job.
 - It is not a secret scanner for commit history, CI variables or cloud storage, and it does not rotate credentials.
 
 See the [Disclaimer](../README.md#disclaimer) and [Shared responsibility](../SHARED_RESPONSIBILITY.md).

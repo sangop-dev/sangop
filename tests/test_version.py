@@ -21,9 +21,10 @@ def test_pyproject_and_package_versions_agree():
     assert _pyproject_version() == sangop.__version__
 
 
-def test_version_is_calver_2026_12_0():
-    """Date-based versions (5 Nov 2026), YYYY.MM.PATCH; the first public release was 2026.11.0, 2026.12.0 is the first monthly release."""
-    assert sangop.__version__ == "2026.12.0"
+def test_version_is_calver_2026_12_1():
+    """Date-based versions (5 Nov 2026), YYYY.MM.PATCH; the first public release was 2026.11.0, 2026.12.0 the first
+    monthly release, 2026.12.1 its patch release."""
+    assert sangop.__version__ == "2026.12.1"
     assert re.fullmatch(r"20\d\d\.(?:[1-9]|1[0-2])\.\d+", sangop.__version__)
 
 
@@ -40,21 +41,25 @@ def test_public_changelog_mentions_the_version():
     assert f"## {sangop.__version__}" in public.read_text(encoding="utf-8")
 
 
-def test_readme_names_both_versions():
+def test_readme_names_the_version_and_has_no_pro_banner():
+    """TASK-066b (owner approved 14 Dec 2026): no Pro banner at the top, one plain line lower down."""
     year_month = ".".join(sangop.__version__.split(".")[:2])
-    line = (f"**Sangop open core {year_month} · Sangop Pro {year_month} (separate add-on with tuned Indian rules; "
-            f"not yet publicly available)**")
-    assert line in (ROOT / "README.md").read_text(encoding="utf-8")
+    text = (ROOT / "README.md").read_text(encoding="utf-8")
+    assert f"**Status: {year_month} alpha.**" in text
+    assert f"Sangop open core {year_month}" not in text and f"Sangop Pro {year_month}" not in text
+    assert "Sangop Pro" not in text.split("## Try it in 10 minutes")[0]
+    assert "A separate paid add-on (Sangop Pro) is planned; it is not available yet." in text
 
 
 def test_readme_never_suggests_pro_can_be_obtained_today():
     """Honesty rule: every README paragraph that names Sangop Pro's extra coverage says it is not
-    publicly available yet."""
+    available (publicly) yet."""
     text = (ROOT / "README.md").read_text(encoding="utf-8")
     for para in text.split("\n\n"):
         flat = " ".join(para.split())
         if "Sangop Pro" in flat and ("covers" in flat or "add-on" in flat):
-            assert "not yet publicly available" in flat or "not publicly available yet" in flat, flat[:120]
+            assert any(s in flat for s in ("not yet publicly available", "not publicly available yet",
+                                           "it is not available yet")), flat[:120]
 
 
 def test_notice_names_the_owner_in_full():

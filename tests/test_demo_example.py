@@ -99,4 +99,16 @@ def test_the_gif_is_small_and_the_readme_shows_it():
     data = (ASSETS / "demo.gif").read_bytes()
     assert data[:6] == b"GIF89a" and len(data) <= 1_500_000
     readme = (ROOT / "README.md").read_text(encoding="utf-8")
-    assert "](docs/assets/demo.gif)" in readme and "python examples/demo_india.py" in readme
+    assert "](" + GIF_URL + ")" in readme and "python examples/demo_india.py" in readme
+
+
+GIF_URL = "https://raw.githubusercontent.com/sangop-dev/sangop/main/docs/assets/demo.gif"
+
+
+def test_readme_has_no_relative_image_links():
+    """PyPI shows the README without the repository's files: every image must be an absolute https URL."""
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    images = re.findall(r"!\[[^\]]*\]\(\s*<?([^)\s>]+)", readme)
+    images += re.findall(r"<img\b[^>]*\bsrc\s*=\s*[\"']?([^\"'\s>]+)", readme, flags=re.IGNORECASE)
+    assert images, "no image found: the pattern is wrong"
+    assert [u for u in images if not u.startswith("https://")] == []

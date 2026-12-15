@@ -200,7 +200,7 @@ def test_l1_sql_over_100_kb_is_blocked_fast(sql):
     v = check_sql(sql, SqlPolicy(dialect="postgres"))
     # Windows CI and laptops are much slower; the Linux limit stays the real gate.
     assert time.perf_counter() - start < 0.1 * (3 if sys.platform == "win32" else 1)
-    assert v.allowed is False and v.reason == "query too long (blocked)"
+    assert v.allowed is False and v.code == "SQL_TOO_LONG" and v.reason == "query too long (blocked)"
 
 
 def test_l1_sql_just_under_the_limit_is_judged_normally():

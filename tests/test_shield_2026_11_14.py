@@ -205,6 +205,7 @@ def test_l1_unexpected_error_becomes_query_too_complex(monkeypatch, error):
     monkeypatch.setattr(sqlguard.sqlglot, "parse", explode)
     v = check_sql("SELECT 1 LIMIT 1", SqlPolicy())
     assert v.allowed is False
+    assert v.code == "SQL_TOO_COMPLEX"
     assert v.reason == "query too complex (blocked, fail-closed)"
 
 

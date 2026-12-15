@@ -71,7 +71,8 @@ def scene_2() -> None:
         try:
             print(f"  PASSED: {run_sql(query)}")
         except sangop.SangopBlocked as exc:
-            print(f"  BLOCKED: {str(exc).removeprefix('Sangop blocked this query: ')}")
+            # the message is "[CODE] Sangop blocked this query: <reason>"; the demo shows the reason
+            print(f"  BLOCKED: {str(exc).split('Sangop blocked this query: ', 1)[-1]}")
     print(f"queries that reached the database: {len(reached)} of 3")
 
 

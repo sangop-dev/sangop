@@ -29,3 +29,29 @@ def test_everything_works_offline(no_network, tmp_path):
     assert sangop.get_ledger().verify()[0]
     (tmp_path / "f.env").write_text(f"TOKEN={GITHUB_TOKEN}\n")
     assert cli_main(["scan", str(tmp_path), "--fail-on", "none"]) == 0
+
+
+def test_proxy_works_offline(no_network, tmp_path, monkeypatch):
+    """`sangop wrap` in this process with sockets blocked: only pipes to the local child (the fake MCP server)."""
+    import io
+
+    import sangop.proxy
+    from conftest import TEST_EXIT_GRACE_S
+
+    # stdin ends at once here; a slow runner may need more than the 5 s default to start the child (test-only)
+    monkeypatch.setattr(sangop.proxy, "EXIT_GRACE_S", TEST_EXIT_GRACE_S)
+    import json
+    import sys
+    from pathlib import Path
+
+    from sangop.proxy import run
+
+    fake = Path(__file__).resolve().parent / "fixtures" / "fake_mcp_server.py"
+    call = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "lookup", "arguments": {}}}
+    out, err = io.BytesIO(), io.StringIO()
+    code = run([sys.executable, str(fake)], mode="enforce", ledger=str(tmp_path / "p.db"),
+               stdin=io.BytesIO(json.dumps(call).encode() + b"\n"), stdout=out, stderr=err)
+    assert code == 0, err.getvalue()
+    text = out.getvalue().decode("utf-8")
+    assert "[PII_AADHAAR_" in text and AADHAAR not in text and GITHUB_TOKEN not in text
+    assert sangop.get_ledger().verify()[0]

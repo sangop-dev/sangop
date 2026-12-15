@@ -80,7 +80,7 @@ def test_f6_non_str_sql_value_is_blocked(value):
         called.append(query)
         return "ran"
 
-    with pytest.raises(SangopBlocked, match="not a string"):
+    with pytest.raises(SangopBlocked, match=r"^\[SQL_NOT_STRING\] Sangop blocked this query: .*not a string"):
         run(query=value)
     assert called == []
 
@@ -111,7 +111,7 @@ def test_r1_kwargs_path_none_runs_and_bytes_block():
         return "ok"
 
     assert q() == "ok" and q(where=None) == "ok"
-    with pytest.raises(SangopBlocked, match="not a string"):
+    with pytest.raises(SangopBlocked, match=r"^\[SQL_NOT_STRING\] Sangop blocked this query: .*not a string"):
         q(where=b"DROP TABLE users")
 
 

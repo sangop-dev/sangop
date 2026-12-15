@@ -24,7 +24,7 @@ import re
 import secrets
 import threading
 from collections import Counter
-from typing import Any, Dict, Iterable, Optional, Tuple
+from typing import Any, Callable, Dict, Iterable, Optional, Tuple
 
 from . import media as _media
 from .detectors import find_all
@@ -40,37 +40,71 @@ MODES = ("tokenize", "redact", "shadow")
 _EMPTY: Counter = Counter()
 
 
-class Vault:
-    """In-memory token store for one process/session."""
+def check_max_entries(max_entries: Any) -> Optional[int]:
+    """None (no cap) or a whole number >= 1; anything else raises ValueError."""
+    if max_entries is None:
+        return None
+    if isinstance(max_entries, bool) or not isinstance(max_entries, int) or max_entries < 1:
+        raise ValueError("vault_max_entries must be None or a whole number >= 1")
+    return max_entries
 
-    def __init__(self, session_key: Optional[bytes] = None) -> None:
+
+class Vault:
+    """In-memory token store for one process/session.
+
+    It grows by one entry for each new distinct value. ``max_entries`` (default None: no cap) stops that: once the
+    vault holds that many entries, values already in it keep their token, and every value not yet in it is
+    redacted (``[REDACTED_<KIND>]``, cannot be revealed) until :meth:`clear`. ``on_full`` is called once, outside the
+    lock, the first time a value is refused (again only after ``clear()``).
+    """
+
+    def __init__(self, session_key: Optional[bytes] = None, max_entries: Optional[int] = None,
+                 on_full: Optional[Callable[[int], None]] = None) -> None:
         self._key = session_key or secrets.token_bytes(32)
         self._map: Dict[str, str] = {}
         self._rev: Dict[Tuple[str, str], str] = {}
         self._lock = threading.Lock()
+        self.max_entries = check_max_entries(max_entries)
+        self._on_full = on_full
+        self._full_reported = False
 
     def _hex(self, kind: str, value: str) -> str:
         return hmac.new(self._key, f"{kind}\x00{value}".encode(), hashlib.sha256).hexdigest()
+
+    @property
+    def is_full(self) -> bool:
+        return self.max_entries is not None and len(self._map) >= self.max_entries
 
     def token_for(self, kind: str, value: str) -> str:
         cached = self._rev.get((kind, value))
         if cached is not None:
             return cached
         full = self._hex(kind, value)
+        report = False
         with self._lock:
             cached = self._rev.get((kind, value))
             if cached is not None:
                 return cached
-            # 64-bit token; if a different value already owns it (probability ~ n^2 / 2^65) use a longer prefix of
-            # the same digest, so two values never share a token (audit finding M5).
-            for n in range(16, len(full) + 1, 4):
-                token = f"[PII_{kind}_{full[:n]}]"
-                if token not in self._map or self._map[token] == value:
-                    break
-            else:  # pragma: no cover - needs a full 256-bit collision
-                raise RuntimeError("token space exhausted")
-            self._map[token] = value
-            self._rev[(kind, value)] = token
+            if self.max_entries is not None and len(self._map) >= self.max_entries:
+                report, self._full_reported = not self._full_reported, True
+            else:
+                return self._add(kind, value, full)
+        if report and self._on_full is not None:
+            self._on_full(self.max_entries)
+        return f"[REDACTED_{kind}]"
+
+    def _add(self, kind: str, value: str, full: str) -> str:
+        """Store a new value (the caller holds the lock)."""
+        # 64-bit token; if a different value already owns it (probability ~ n^2 / 2^65) use a longer prefix of
+        # the same digest, so two values never share a token (audit finding M5).
+        for n in range(16, len(full) + 1, 4):
+            token = f"[PII_{kind}_{full[:n]}]"
+            if token not in self._map or self._map[token] == value:
+                break
+        else:  # pragma: no cover - needs a full 256-bit collision
+            raise RuntimeError("token space exhausted")
+        self._map[token] = value
+        self._rev[(kind, value)] = token
         return token
 
     def reveal(self, token: str) -> Optional[str]:
@@ -78,9 +112,12 @@ class Vault:
             return self._map.get(token)
 
     def clear(self) -> None:
+        """Forget every token (call it between independent sessions). Tokens given out before cannot be revealed
+        afterwards. With ``max_entries`` set, new values get tokens again and a later fill is reported again."""
         with self._lock:
             self._map.clear()
             self._rev.clear()
+            self._full_reported = False
 
     def __len__(self) -> int:
         return len(self._map)

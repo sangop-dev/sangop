@@ -31,6 +31,12 @@ The DCO documents where each change came from; it does **not** transfer ownershi
 external pull requests open, the CLA mentioned above will still be required **in addition**
 to the DCO sign-off. Until then external pull requests remain closed and will not be merged.
 
+## Releases (maintainer)
+
+- `pyproject.toml` pins sqlglot with an upper bound (`sqlglot>=28.5,<31`), so a new sqlglot major version is not
+  picked up untested. On each monthly release the maintainer runs the full test suite with the newest sqlglot
+  release and raises the upper bound when it passes.
+
 ## Ground rules for any future contribution
 
 - Only code you wrote yourself, or code under MIT / Apache-2.0 / BSD licences

@@ -394,6 +394,38 @@ _WRITE_NODES = (
 )
 
 
+# Stable short codes for every reason the guard blocks a query (SqlVerdict.code). A SangopBlocked message starts with
+# "[CODE] ", and the audit ledger stores the code as ``reason_code``. Codes are never renamed; new ones may be added.
+REASON_CODES = {
+    "SQL_TOO_COMPLEX": "the guard itself failed (for example very deep nesting); blocked, fail-closed",
+    "SQL_TOO_LONG": "the query text is longer than the limit",
+    "SQL_EXECUTABLE_COMMENT": "MySQL/MariaDB executable comment /*! */",
+    "SQL_UNICODE_ESCAPE": "unicode-escaped identifier or string",
+    "SQL_DASH_COMMENT": "'--' without a following space (MySQL/MariaDB read it differently)",
+    "SQL_NESTED_COMMENT": "nested /* */ comment with no dialect set",
+    "SQL_PARSE_ERROR": "the query cannot be parsed; blocked, fail-closed",
+    "SQL_MULTI_STATEMENT": "not exactly one statement",
+    "SQL_WRITE_BLOCKED": "write or DDL statement, or SELECT ... INTO, under a read-only policy",
+    "SQL_NOT_SELECT": "a statement other than SELECT under a read-only policy",
+    "SQL_ROW_LOCK": "row-locking SELECT or table hint under a read-only policy",
+    "SQL_ROW_FOLDING": "aggregate or construct that folds many rows into one value",
+    "SQL_DENIED_FUNCTION": "a denied function",
+    "SQL_TEXT_QUERY": "a query given as text to a function",
+    "SQL_VALUE_TOO_LARGE": "lpad/rpad or format() that can build a very large value",
+    "SQL_FUNCTION_NOT_ALLOWED": "a function outside the allow-list",
+    "SQL_RECURSIVE": "WITH RECURSIVE without allow_recursive=True",
+    "SQL_FILE_PATH_TABLE": "a file path used as a table",
+    "SQL_DENIED_TABLE": "a denied table",
+    "SQL_TABLE_NOT_ALLOWED": "a table outside allowed_tables",
+    "SQL_FILTER_REQUIRED": "the required filter column is missing",
+    "SQL_LIMIT_REQUIRED": "no plain integer LIMIT",
+    "SQL_LIMIT_TOO_HIGH": "LIMIT above max_rows",
+    # set by @guard, not by check_sql
+    "SQL_NOT_STRING": "the SQL argument is not a string",
+    "SQL_AFTER_REVEAL": "the query does not pass the check once its tokens are revealed (the real code is in the ledger)",
+}
+
+
 @dataclass(frozen=True)
 class SqlPolicy:
     read_only: bool = True
@@ -415,6 +447,7 @@ class SqlVerdict:
     reason: str
     sql: str                               # possibly rewritten SQL
     statement_type: str = ""
+    code: str = ""                         # stable short reason code of a block (see REASON_CODES); "" when allowed
 
 
 def _own_aggregate(projection: exp.Expression, select: exp.Select) -> bool:
@@ -1022,7 +1055,7 @@ def check_sql(sql: str, policy: SqlPolicy = SqlPolicy()) -> SqlVerdict:
     try:
         return _check_sql(sql, policy)
     except Exception:            # RecursionError on very deep nesting, MemoryError, or anything unexpected
-        return SqlVerdict(False, "query too complex (blocked, fail-closed)", sql)
+        return SqlVerdict(False, "query too complex (blocked, fail-closed)", sql, code="SQL_TOO_COMPLEX")
 
 
 def _nested_block_comment(sql: str) -> bool:
@@ -1039,44 +1072,53 @@ def _nested_block_comment(sql: str) -> bool:
 
 def _check_sql(sql: str, policy: SqlPolicy) -> SqlVerdict:
     if len(sql) > MAX_SQL_BYTES or len(sql.encode("utf-8")) > MAX_SQL_BYTES:
-        return SqlVerdict(False, "query too long (blocked)", sql)
+        return SqlVerdict(False, "query too long (blocked)", sql, code="SQL_TOO_LONG")
     if _EXECUTABLE_COMMENT.search(sql):
-        return SqlVerdict(False, "MySQL/MariaDB executable comment /*! */ blocked (fail-closed)", sql)
+        return SqlVerdict(False, "MySQL/MariaDB executable comment /*! */ blocked (fail-closed)", sql,
+                          code="SQL_EXECUTABLE_COMMENT")
     if _UNICODE_ESCAPE.search(sql):
-        return SqlVerdict(False, "unicode-escaped identifier/string blocked (fail-closed)", sql)
+        return SqlVerdict(False, "unicode-escaped identifier/string blocked (fail-closed)", sql,
+                          code="SQL_UNICODE_ESCAPE")
     if (policy.dialect or "").lower() in MYSQL_LIKE_DIALECTS and _DASH_DASH_NO_SPACE.search(sql):
         # MySQL/MariaDB read "--x" as minus-minus-x, not as a comment (founder's decision, 14 Nov 2026: mysql too)
         return SqlVerdict(False, "'--' without a following space is read differently by MySQL (blocked; set "
-                                 "SqlPolicy(dialect=...) to your database)", sql)
+                                 "SqlPolicy(dialect=...) to your database)", sql, code="SQL_DASH_COMMENT")
     if policy.dialect is None:
         if _nested_block_comment(sql):
             return SqlVerdict(False, "nested /* */ comment is read differently by MySQL and PostgreSQL (blocked; set "
-                                     "SqlPolicy(dialect=...) to your database)", sql)
+                                     "SqlPolicy(dialect=...) to your database)", sql,
+                              code="SQL_NESTED_COMMENT")
     try:
         statements = [s for s in sqlglot.parse(sql, read=policy.dialect) if s is not None]
     except ParseError as e:
-        return SqlVerdict(False, f"unparseable SQL (blocked, fail-closed): {str(e).splitlines()[0]}", sql)
+        return SqlVerdict(False, f"unparseable SQL (blocked, fail-closed): {str(e).splitlines()[0]}", sql,
+                          code="SQL_PARSE_ERROR")
     if len(statements) != 1:
-        return SqlVerdict(False, f"expected exactly 1 statement, got {len(statements)}", sql)
+        return SqlVerdict(False, f"expected exactly 1 statement, got {len(statements)}", sql,
+                          code="SQL_MULTI_STATEMENT")
     stmt = _strip_builtin_schema(statements[0], policy.dialect)
     stype = type(stmt).__name__.upper()
 
     if policy.read_only:
         if isinstance(stmt, _WRITE_NODES) or any(stmt.find_all(*_WRITE_NODES)):
-            return SqlVerdict(False, f"write/DDL statement blocked by read-only policy ({stype})", sql, stype)
+            return SqlVerdict(False, f"write/DDL statement blocked by read-only policy ({stype})", sql, stype,
+                              code="SQL_WRITE_BLOCKED")
         if stmt.find(exp.Into) is not None:
-            return SqlVerdict(False, "SELECT ... INTO blocked by read-only policy", sql, stype)
+            return SqlVerdict(False, "SELECT ... INTO blocked by read-only policy", sql, stype,
+                              code="SQL_WRITE_BLOCKED")
         if not isinstance(stmt, (exp.Select, exp.Union, exp.Intersect, exp.Except)):
-            return SqlVerdict(False, f"only SELECT is allowed in read-only mode (got {stype})", sql, stype)
+            return SqlVerdict(False, f"only SELECT is allowed in read-only mode (got {stype})", sql, stype,
+                              code="SQL_NOT_SELECT")
         if stmt.find(exp.Lock) is not None:
-            return SqlVerdict(False, "row-locking SELECT (FOR UPDATE/SHARE) blocked by read-only policy", sql, stype)
+            return SqlVerdict(False, "row-locking SELECT (FOR UPDATE/SHARE) blocked by read-only policy", sql, stype,
+                              code="SQL_ROW_LOCK")
         hint_cls = getattr(exp, "WithTableHint", None)
         if hint_cls is not None:
             for hint in stmt.find_all(hint_cls):
                 locking = sorted({h.name.upper() for h in hint.expressions} & _LOCKING_TABLE_HINTS)
                 if locking:
                     return SqlVerdict(False, f"row-locking table hint blocked by read-only policy: {', '.join(locking)}",
-                                      sql, stype)
+                                      sql, stype, code="SQL_ROW_LOCK")
         # old T-SQL form without WITH: "FROM users (UPDLOCK)" - sqlglot 28.x reads it as a call users(UPDLOCK)
         for table in stmt.find_all(exp.Table):
             if isinstance(table.this, exp.Anonymous):
@@ -1084,7 +1126,7 @@ def _check_sql(sql: str, policy: SqlPolicy) -> SqlVerdict:
                 locking = sorted(args & _LOCKING_TABLE_HINTS)
                 if locking:
                     return SqlVerdict(False, f"row-locking table hint blocked by read-only policy: {', '.join(locking)}",
-                                      sql, stype)
+                                      sql, stype, code="SQL_ROW_LOCK")
 
     funcs = _function_names(stmt)
     bad_agg = funcs & CONCAT_AGGREGATES
@@ -1130,16 +1172,19 @@ def _check_sql(sql: str, policy: SqlPolicy) -> SqlVerdict:
                 break
     if bad_agg:
         return SqlVerdict(False, "row-folding aggregate blocked (bulk extraction guard): "
-                                 f"{_as_written(bad_agg, stmt, sql, policy.dialect)}", sql, stype)
+                                 f"{_as_written(bad_agg, stmt, sql, policy.dialect)}", sql, stype,
+                          code="SQL_ROW_FOLDING")
     denied_f = ((funcs | _function_qualifiers(stmt)) & (DEFAULT_DENIED_FUNCTIONS
                                                         | {f.lower() for f in policy.extra_denied_functions})
                 | _family_denied_functions(funcs, policy.dialect))
     if denied_f:
-        return SqlVerdict(False, f"denied function(s): {_as_written(denied_f, stmt, sql, policy.dialect)}", sql, stype)
+        return SqlVerdict(False, f"denied function(s): {_as_written(denied_f, stmt, sql, policy.dialect)}", sql, stype,
+                          code="SQL_DENIED_FUNCTION")
     text_query = _sql_text_arguments(stmt)
     if text_query:
         return SqlVerdict(False, "query given as text blocked (fail-closed): "
-                                 f"{_as_written(set(text_query), stmt, sql, policy.dialect)}", sql, stype)
+                                 f"{_as_written(set(text_query), stmt, sql, policy.dialect)}", sql, stype,
+                          code="SQL_TEXT_QUERY")
     extra_allow = {f.lower() for f in policy.extra_allowed_functions}
     if policy.allowed_functions is not None:
         base = {f.lower() for f in policy.allowed_functions}
@@ -1148,7 +1193,7 @@ def _check_sql(sql: str, policy: SqlPolicy) -> SqlVerdict:
     if policy.allowed_functions is None and base is not None:
         too_big = _size_refusal(stmt, extra_allow, sql, policy.dialect)
         if too_big:
-            return SqlVerdict(False, too_big, sql, stype)
+            return SqlVerdict(False, too_big, sql, stype, code="SQL_VALUE_TOO_LARGE")
     if base is not None:
         refused = _functions_outside(stmt, base | extra_allow, extra_allow,
                                      dialect=policy.dialect, sql=sql,
@@ -1157,24 +1202,28 @@ def _check_sql(sql: str, policy: SqlPolicy) -> SqlVerdict:
         if refused:
             names = ", ".join(f"'{n}'" for n in refused)
             if policy.allowed_functions is not None:
-                return SqlVerdict(False, f"function(s) not in allow-list: {', '.join(refused)}", sql, stype)
+                return SqlVerdict(False, f"function(s) not in allow-list: {', '.join(refused)}", sql, stype,
+                                  code="SQL_FUNCTION_NOT_ALLOWED")
             word = "function" if len(refused) == 1 else "functions"
             verb = "is" if len(refused) == 1 else "are"
             return SqlVerdict(False, f"{word} {names} {verb} not in the default allow-list for "
                                      f"{policy.dialect or 'dialect=None'}; if it is safe for your database, add it with "
-                                     f"SqlPolicy(extra_allowed_functions={{...}})", sql, stype)
+                                     f"SqlPolicy(extra_allowed_functions={{...}})", sql, stype,
+                              code="SQL_FUNCTION_NOT_ALLOWED")
 
     if not policy.allow_recursive:
         for w in stmt.find_all(exp.With):
             if w.args.get("recursive"):
                 return SqlVerdict(False, "WITH RECURSIVE blocked (can run without end); set allow_recursive=True "
-                                         "and a database statement_timeout if you need it", sql, stype)
+                                         "and a database statement_timeout if you need it", sql, stype,
+                                  code="SQL_RECURSIVE")
 
     ctes = {c.alias.lower() for c in stmt.find_all(exp.CTE) if c.alias}
     refs = []                                   # (catalog, schema, name) of every real table, lower case
     for t in stmt.find_all(exp.Table):
         if isinstance(t.this, exp.Identifier) and set(t.name) & _PATH_CHARS:
-            return SqlVerdict(False, f"file path used as a table blocked: {t.name!r}", sql, stype)
+            return SqlVerdict(False, f"file path used as a table blocked: {t.name!r}", sql, stype,
+                              code="SQL_FILE_PATH_TABLE")
         ref = ((t.catalog or "").lower(), (t.db or "").lower(), t.name.lower())
         if not ref[0] and not ref[1] and ref[2] in ctes:
             continue                            # a CTE name, not a table
@@ -1184,13 +1233,15 @@ def _check_sql(sql: str, policy: SqlPolicy) -> SqlVerdict:
                                                                          for e in deny)}
                     | _family_denied_tables(refs, policy.dialect))
     if denied:
-        return SqlVerdict(False, f"denied table(s): {', '.join(denied)}", sql, stype)
+        return SqlVerdict(False, f"denied table(s): {', '.join(denied)}", sql, stype,
+                          code="SQL_DENIED_TABLE")
     if policy.allowed_tables is not None:
         allow = {t.lower() for t in policy.allowed_tables}
         extra = sorted({".".join(x for x in r if x) for r in refs
                         if not any(_entry_matches(e, r, dialect=policy.dialect, bare_any=False) for e in allow)})
         if extra:
-            return SqlVerdict(False, f"table(s) not in allow-list: {', '.join(extra)}", sql, stype)
+            return SqlVerdict(False, f"table(s) not in allow-list: {', '.join(extra)}", sql, stype,
+                              code="SQL_TABLE_NOT_ALLOWED")
 
     if policy.require_filter_column:
         col = policy.require_filter_column
@@ -1209,7 +1260,8 @@ def _check_sql(sql: str, policy: SqlPolicy) -> SqlVerdict:
                     _guarantees(where, col, t.alias_or_name) for t in direct)
             if not ok:
                 return SqlVerdict(False, f"missing required filter: WHERE {col} = <value> on every table "
-                                         f"(OR / NOT / column-to-column / ranges do not count)", sql, stype)
+                                         f"(OR / NOT / column-to-column / ranges do not count)", sql, stype,
+                                  code="SQL_FILTER_REQUIRED")
 
     if policy.max_rows is not None and isinstance(stmt, (exp.Select, exp.Union, exp.Intersect, exp.Except)):
         if not (isinstance(stmt, exp.Select) and _is_pure_aggregate(stmt)):
@@ -1221,6 +1273,7 @@ def _check_sql(sql: str, policy: SqlPolicy) -> SqlVerdict:
                     new = new.limit(policy.max_rows, copy=False)
                     return SqlVerdict(True, f"LIMIT clamped to {policy.max_rows}", new.sql(dialect=policy.dialect), stype)
                 return SqlVerdict(False, f"query must have a plain integer LIMIT <= {policy.max_rows} "
-                                         f"(bulk extraction guard)", sql, stype)
+                                         f"(bulk extraction guard)", sql, stype,
+                                  code="SQL_LIMIT_REQUIRED" if current is None else "SQL_LIMIT_TOO_HIGH")
 
     return SqlVerdict(True, "ok", sql, stype)

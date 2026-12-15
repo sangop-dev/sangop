@@ -96,17 +96,19 @@ def test_publish_waits_for_approval_and_uses_trusted_publishing():
 
 def test_public_workflows_are_ci_and_release():
     """Private repository: nothing in the drafts folder is active and there is no live .github folder.
-    Public repository: .github/workflows holds exactly the active ci.yml and release.yml, nothing disabled, and no
-    .github/README.md (GitHub would show it instead of README.md)."""
+    Public repository: .github/workflows holds exactly the active ci.yml, release.yml and scorecard.yml, nothing
+    disabled, and no .github/README.md (GitHub would show it instead of README.md)."""
     drafts = ROOT / "github_drafts" / "workflows"
     if drafts.is_dir():
         assert not list(drafts.glob("*.yml")) and not list(drafts.glob("*.yaml"))
         assert (drafts / "ci.yml.disabled").exists()
         assert (drafts / "release.yml.disabled").exists()
+        assert (drafts / "scorecard.yml.disabled").exists()
         assert not (ROOT / ".github").exists()
     else:
         wf = ROOT / ".github" / "workflows"
-        assert sorted(p.name for p in wf.iterdir() if p.suffix in (".yml", ".yaml")) == ["ci.yml", "release.yml"]
+        assert sorted(p.name for p in wf.iterdir() if p.suffix in (".yml", ".yaml")) == [
+            "ci.yml", "release.yml", "scorecard.yml"]
         assert not list(wf.glob("*.disabled"))
         assert not (ROOT / ".github" / "README.md").exists()
 
@@ -123,6 +125,7 @@ def test_export_publishes_both_workflows_active():
     published = dict((dst, src) for src, dst in mod.plan(ROOT))
     assert published[".github/workflows/ci.yml"] == "github_drafts/workflows/ci.yml.disabled"
     assert published[".github/workflows/release.yml"] == "github_drafts/workflows/release.yml.disabled"
+    assert published[".github/workflows/scorecard.yml"] == "github_drafts/workflows/scorecard.yml.disabled"
     assert not [d for d in published if d.startswith(".github/") and d.endswith(".disabled")]
 
 

@@ -52,3 +52,23 @@ def test_the_installed_sqlglot_meets_the_floor():
     import sqlglot
     installed = tuple(int(p) for p in re.findall(r"\d+", sqlglot.__version__)[:3])
     assert _pad(installed) >= _pad(_floor(_project()["dependencies"], "sqlglot"))
+
+
+def _ceiling(reqs, name):
+    for r in reqs:
+        if re.match(rf"{re.escape(name)}\s*[<>=]", r.strip()):
+            m = re.search(r"<\s*([0-9][0-9.]*)", r)
+            if m:
+                return tuple(int(p) for p in m.group(1).split("."))
+    raise AssertionError(f"no '{name}<' upper bound in {reqs}")
+
+
+def test_sqlglot_has_an_upper_bound_above_the_floor():
+    deps = _project()["dependencies"]
+    assert _pad(_ceiling(deps, "sqlglot")) > _pad(_floor(deps, "sqlglot"))
+
+
+def test_the_installed_sqlglot_is_below_the_upper_bound():
+    import sqlglot
+    installed = tuple(int(p) for p in re.findall(r"\d+", sqlglot.__version__)[:3])
+    assert _pad(installed) < _pad(_ceiling(_project()["dependencies"], "sqlglot"))

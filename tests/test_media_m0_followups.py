@@ -200,14 +200,21 @@ WINDOWS_FACTOR = 3 if sys.platform == "win32" else 1
 DOS_KINDS = ["text", "base64_not_media", "many_small_pieces", "media_inside_text"]
 
 
+# Timed with the CPU time of this process, not the wall clock (14 Dec 2026): on a busy laptop or a shared CI runner
+# other programs take turns on the CPU, which added seconds of waiting to a wall-clock measure (the base64 case
+# failed that way on Python 3.11 under load). CPU time counts the work of this test alone, so the budget and the
+# growth ratio compare work with work; a super-linear regression still costs many times more CPU time.
+CLOCK = time.process_time
+
+
 def _reference_workload() -> float:
     import re
     s = "Order 1234 shipped to 560001 on 27/10/2026; ref ab12cd34. " * 40000
-    t = time.perf_counter()
+    t = CLOCK()
     n = len(re.findall(r"\d{4}", s))
     n += sum(1 for c in s[:600000] if c.isdigit())
     s.encode().decode()
-    return time.perf_counter() - t
+    return CLOCK() - t
 
 
 def _reference_median() -> float:
@@ -236,9 +243,9 @@ def _big(kind, n):
 def _best_time(s, repeat):
     best, out = None, None
     for _ in range(repeat):
-        t = time.perf_counter()
+        t = CLOCK()
         out, _ = scrub_obj(s, Vault(), "tokenize")
-        took = time.perf_counter() - t
+        took = CLOCK() - t
         best = took if best is None else min(best, took)
     return best, out
 
@@ -289,9 +296,15 @@ def test_budget_gate_still_rejects_a_quadratic_function():
 
 @pytest.mark.parametrize("kind", DOS_KINDS)
 def test_large_input_time_grows_linearly(kind):
-    small, _ = _best_time(_big(kind, 2_000_000), repeat=3)
-    large, out = _best_time(_big(kind, 20_000_000), repeat=2)
-    growth = large / max(small, 1e-3)
+    small_text, large_text = _big(kind, 2_000_000), _big(kind, 20_000_000)
+    small = large = float("inf")
+    for _ in range(2):          # interleaved, so a burst of load that slips into CPU time hits both sizes alike
+        s, _ = _best_time(small_text, repeat=2)
+        lg, out = _best_time(large_text, repeat=1)
+        small, large = min(small, s), min(large, lg)
+    # a coarse CPU clock (some systems tick every ~16 ms) must not turn a tiny small-size time into a huge ratio
+    floor = max(1e-3, 4 * time.get_clock_info("process_time").resolution)
+    growth = large / max(small, floor)
     assert growth < MAX_GROWTH * WINDOWS_FACTOR, (kind, round(small, 3), round(large, 3), round(growth, 1))
     _no_leak(kind, out)
 

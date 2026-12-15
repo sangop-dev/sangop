@@ -39,7 +39,7 @@ from .audit import AuditLedger
 from . import plugins as _plugins
 from .detectors import known_kinds, rules_info
 from .sqlguard import SqlPolicy, check_sql
-from .tokenizer import MEDIA_MODES, MODES, Vault, detokenize_obj, scrub_obj, scrub_text
+from .tokenizer import MEDIA_MODES, MODES, Vault, check_max_entries, detokenize_obj, scrub_obj, scrub_text
 
 
 class SangopBlocked(Exception):
@@ -81,6 +81,7 @@ def configure(
     run_selftest: bool = True,
     ledger_key: Optional[bytes] = None,
     media_mode: str = "block",
+    vault_max_entries: Optional[int] = None,
     **plugin_options: Any,
 ) -> None:
     """Set the audit ledger location and (optionally) a session key.
@@ -95,19 +96,24 @@ def configure(
     scanned]`` and writes ``media_blocked``; ``"allow"`` passes them on UNSCANNED and writes ``media_unscanned``
     (Sangop does not read the content of media). Choosing "allow" is written to the ledger (``media_allow_default``).
 
+    vault_max_entries (default None: no cap, as before) limits the in-memory token vault, which otherwise grows by one
+    entry for each new distinct value. Once it holds that many entries, values not yet in it are REDACTED (not
+    tokenized, so they cannot be revealed) until ``get_vault().clear()``, and one ``vault_full`` event is written.
+
     Any other keyword is an option of an installed rules plugin (see ``sangop.plugins``); a keyword that no installed
     plugin accepts raises ``TypeError``. Plugins receive their options on every ``configure()`` call, so an option
     that is not passed goes back to the plugin's default.
     """
     if media_mode not in MEDIA_MODES:
         raise ValueError(f"media_mode must be one of {MEDIA_MODES}")
+    vault_max_entries = check_max_entries(vault_max_entries)
     unknown = sorted(set(plugin_options) - _plugins.accepted_configure_keys())
     if unknown:
         raise TypeError(f"configure() got an unexpected keyword argument {unknown[0]!r} "
                         f"(no installed Sangop rules plugin accepts it; active rules: {rules_info()['name']})")
     if _STATE.ledger is not None:
         _STATE.ledger.close()
-    _STATE.vault = Vault(session_key)
+    _STATE.vault = Vault(session_key, max_entries=vault_max_entries, on_full=_vault_full)
     _STATE.ledger = AuditLedger(ledger_path, key=ledger_key) if ledger_path else None
     _STATE.selftest_done = False
     _STATE.media_mode = media_mode
@@ -119,6 +125,11 @@ def configure(
     _plugins.run_configure_hooks(plugin_options, _log)
     if run_selftest:
         selftest()
+
+
+def _vault_full(max_entries: int) -> None:
+    _log("vault_full", {"max_entries": max_entries,
+                        "action": "values not yet in the vault are redacted until get_vault().clear()"})
 
 
 def get_vault() -> Vault:
@@ -149,6 +160,23 @@ def _own_frame(obj: Any) -> Any:
         if hasattr(obj, attr):
             return getattr(obj, attr)
     return None
+
+
+def _group_parts(group: BaseException, group_type: type) -> tuple:
+    """The sub-exceptions a BaseExceptionGroup really stores, read through the built-in descriptor, so a subclass
+    that overrides the ``exceptions`` property cannot hide raw ones; the plain attribute if that read fails."""
+    try:
+        return tuple(group_type.__dict__["exceptions"].__get__(group, type(group)))
+    except Exception:  # noqa: BLE001 - not a real group: the scrubbed result becomes a plain group anyway
+        return tuple(getattr(group, "exceptions", ()) or ())
+
+
+def _group_message(group: BaseException, group_type: type) -> Any:
+    """The message a BaseExceptionGroup really stores (a subclass may override the ``message`` property)."""
+    try:
+        return group_type.__dict__["message"].__get__(group, type(group))
+    except Exception:  # noqa: BLE001
+        return getattr(group, "message", "")
 
 
 def _drop_frames(v: Any, depth: int = 0) -> Any:
@@ -359,9 +387,11 @@ def guard(
             if isinstance(value, str):
                 verdict = check_sql(value, sql_policy)
                 allowed, reason, stype, sql_out = verdict.allowed, verdict.reason, verdict.statement_type, verdict.sql
+                code = verdict.code
             else:                                                        # F6: fail closed on bytes, lists, numbers ...
                 allowed, stype, sql_out = False, None, None
                 reason = f"the SQL argument {sql_param!r} is not a string ({type(value).__name__})"
+                code = "SQL_NOT_STRING"
             if revealed:
                 entry = {"allowed": allowed, "reason": scrub_text(reason, Vault(), "redact")[0], "type": stype,
                          "text": "(not logged: contains revealed values)"}
@@ -372,13 +402,15 @@ def guard(
                 record["sql"] = entry
             if not allowed:
                 entry["mode"] = sql_mode
+                entry["reason_code"] = code
                 if sql_mode == "enforce":
                     record["outcome"] = "blocked"
                     _log("tool_call", record)
                     if revealed:
-                        raise SangopBlocked("Sangop blocked this query: with its tokens revealed it does not pass the "
-                                            "SQL check (details in the audit log)")
-                    raise SangopBlocked(f"Sangop blocked this query: {reason}")
+                        # the message names no detail of the revealed query: a fixed code; the real one is in the ledger
+                        raise SangopBlocked("[SQL_AFTER_REVEAL] Sangop blocked this query: with its tokens revealed it "
+                                            "does not pass the SQL check (details in the audit log)")
+                    raise SangopBlocked(f"[{entry['reason_code']}] Sangop blocked this query: {reason}")
             elif sql_out is not None:
                 _sql_set(bound, sql_out)
 
@@ -527,12 +559,24 @@ def guard(
 
             group_type = getattr(builtins, "BaseExceptionGroup", None)
             if group_type is not None and isinstance(exc, group_type):
-                subs = [_error_for(e, done) for e in exc.exceptions]
-                msg = s(exc.message)
+                # a subclass may override the ``exceptions`` or ``message`` property; split(), repr and the
+                # traceback printer read the tuple and text the group really stores, so read those (12/2026)
+                # L-K, review of 14 Dec 2026: a GeneratorExit inside a group keeps its type but is scrubbed in place
+                subs = [_scrub_in_place(e, done) if isinstance(e, _PASS_THROUGH) else _error_for(e, done)
+                        for e in _group_parts(exc, group_type)]
+                msg = s(_group_message(exc, group_type))
+
+                def same_parts(parts: Any) -> bool:
+                    parts = tuple(parts)
+                    return len(parts) == len(subs) and all(a is b for a, b in zip(parts, subs))
+
                 try:
                     new = exc.derive(subs)
-                    if (new.message != msg or len(new.exceptions) != len(subs)
-                            or any(a is not b for a, b in zip(new.exceptions, subs))):
+                    # both what the group stores AND what its public ``exceptions`` / ``message`` show (the
+                    # traceback printer reads the public property; review of 14 Dec 2026: a property reading a
+                    # module-level dict of raw parts) must be the scrubbed ones, else a plain group
+                    if (_group_message(new, group_type) != msg or not same_parts(_group_parts(new, group_type))
+                            or differs(new.message, msg) or not same_parts(new.exceptions)):
                         new = group_type(msg, subs)      # derive kept a raw message or raw parts
                 except Exception:  # noqa: BLE001 - a derive that fails: a plain group of the scrubbed parts
                     new = group_type(msg, subs)

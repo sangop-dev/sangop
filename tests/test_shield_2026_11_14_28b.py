@@ -106,6 +106,7 @@ def test_g2_file_readers_are_on_the_deny_list(func):
 def test_g3_unicode_escaped_names_are_blocked(sql, dialect):
     v = check_sql(sql, SqlPolicy(dialect=dialect))
     assert v.allowed is False
+    assert v.code == "SQL_UNICODE_ESCAPE"
     assert v.reason == "unicode-escaped identifier/string blocked (fail-closed)"
 
 

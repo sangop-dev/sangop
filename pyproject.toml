@@ -1,12 +1,12 @@
 [project]
 name = "sangop"
-version = "2026.12.0"
-description = "Local, deterministic PII/secret scrubbing, SQL guarding and tamper-evident audit logs for AI agent tools (MCP/FastMCP). No network, no telemetry."
+version = "2026.12.1"
+description = "Local guard for the MCP/FastMCP tools you wrap: masks Indian identifiers and secrets, blocks risky SQL, hash-chained audit log (tamper-evident with a key and anchor). No network."
 readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE", "NOTICE"]
 requires-python = ">=3.10"
-dependencies = ["sqlglot>=28.5"]
+dependencies = ["sqlglot>=28.5,<31"]
 keywords = ["mcp", "fastmcp", "pii", "dpdp", "ai-security", "owasp-llm", "audit", "ai-agents", "llm-security",
             "pii-redaction", "data-masking", "aadhaar", "pan", "sql-guard", "audit-log"]
 classifiers = [
