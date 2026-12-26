@@ -1,6 +1,6 @@
 # Code of Conduct
 
-Sangop is a small project with one maintainer. We want every issue, discussion and
+Sangop is maintained by Arvind Kumar. We want every issue, discussion and
 review to be useful and respectful.
 
 ## Expected

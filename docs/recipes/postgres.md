@@ -1,7 +1,8 @@
 # Recipe: PostgreSQL behind an MCP server
 
 Status: **pattern, not yet tested against a live PostgreSQL server.** The guard part (what is blocked before the
-database is reached) runs in the test suite without a database; the driver code and the SQL below were not run here.
+database is reached) runs in the test suite without a database (last run 23 Dec 2026, FastMCP 4.1.8 and 4.2.6, sqlglot
+28.5.0, 30.31.0 and 30.37.0); the driver code and the SQL below were not run here.
 Full file: [examples/recipes/postgres_server.py](../../examples/recipes/postgres_server.py).
 
 ## What this covers

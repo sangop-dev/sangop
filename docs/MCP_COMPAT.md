@@ -1,6 +1,6 @@
 # MCP compatibility notes (spec 2026-07-28)
 
-Status of this page: **tested on 23 Oct 2026 and re-checked on 25 Oct 2026** (both are the newest releases on PyPI that day: mcp 2.3.0, fastmcp 4.1.3; plus the SDK's own `MCPServer` class, added on 25 Oct) against the versions listed below, on synthetic data. It describes what we ran, not a promise for other versions. Spec facts come from the official changelog: <https://modelcontextprotocol.io/specification/2026-07-28/changelog>. Sangop is a library: `@sangop.guard` wraps a tool function and does not speak MCP, so most protocol changes reach it only through the MCP SDK you use. The experimental `sangop wrap` proxy does read MCP stdio messages (it checks every server response except answers to `initialize`, `ping`, `tools/list`, `prompts/list`, `resources/list` and `resources/templates/list`); it is not covered by the compatibility tests on this page yet.
+Status of this page: **tested on 23 Oct 2026 and re-checked on 25 Oct 2026** (both are the newest releases on PyPI that day: mcp 2.3.0, fastmcp 4.1.3; plus the SDK's own `MCPServer` class, added on 25 Oct) against the versions listed below, on synthetic data. The same tests ran again on **23 and 24 Dec 2026** with the versions in the last rows of the table. It describes what we ran, not a promise for other versions. Spec facts come from the official changelog: <https://modelcontextprotocol.io/specification/2026-07-28/changelog>. Sangop is a library: `@sangop.guard` wraps a tool function and does not speak MCP, so most protocol changes reach it only through the MCP SDK you use. The experimental `sangop wrap` proxy does read MCP stdio messages (it checks every server response except answers to `initialize`, `ping`, `tools/list`, `prompts/list`, `resources/list` and `resources/templates/list`); the last row of the table says what was run with it.
 
 ## What we ran
 
@@ -13,8 +13,10 @@ Status of this page: **tested on 23 Oct 2026 and re-checked on 25 Oct 2026** (bo
 | Raw 2026-07-28 JSON-RPC over HTTP: no `initialize`, no `Mcp-Session-Id`, `_meta` protocol version, `Mcp-Method` / `Mcp-Name` headers, `server/discover` | same | works; replies carry `resultType: "complete"` and no session header; output is masked |
 | Same quickstart, stdio and HTTP, on an older stack | fastmcp 2.14.7, mcp 1.30.0 | works (the 2026-07-28-specific test is skipped there because that SDK does not serve it) |
 | `@guard` under a `task=True` tool (Tasks extension, `fastmcp-tasks` 4.1.3) | in-memory backend, one process | result is masked, direct and via the task |
+| The FastMCP and `MCPServer` rows above again (23 Dec 2026, Windows; without the Tasks row) | fastmcp 4.1.8 with mcp 2.3.0 on Python 3.10 and 3.12; fastmcp 4.2.6 with mcp 2.3.0 (23 Dec) and fastmcp 4.2.11 with mcp 2.4.1 (24 Dec) on Python 3.13 | work (`tests/test_mcp_compat.py`, `tests/test_mcp_sdk_server_compat.py`) |
+| `sangop wrap --mode enforce --sql-arg` between a real FastMCP client and a FastMCP server over stdio (24 Dec 2026, Windows): protocol 2026-07-28, and the older protocol with the `initialize` handshake (`mode="legacy"`) | fastmcp 4.1.8 with mcp 2.3.0 on Python 3.10 and 3.12; fastmcp 4.2.11 with mcp 2.4.1 on Python 3.13 | a refused `DROP` and a query without `LIMIT` arrive as tool errors with their reason code, and the next good call works (`tests/test_proxy_mcp_clients.py`) |
 
-Run them: `pytest tests/test_mcp_compat.py tests/test_mcp_sdk_server_compat.py` (the Tasks test needs `pip install fastmcp-tasks`).
+Run them: `pytest tests/test_mcp_compat.py tests/test_mcp_sdk_server_compat.py tests/test_proxy_mcp_clients.py` (the Tasks test needs `pip install fastmcp-tasks`).
 
 ## Spec point by point
 
@@ -25,7 +27,7 @@ Run them: `pytest tests/test_mcp_compat.py tests/test_mcp_sdk_server_compat.py` 
 | `subscriptions/listen`, `ping` and `logging/setLevel` removed | not used by Sangop | checked in source |
 | Tasks moved to an extension (`tasks/get`, `tasks/update`, no `tasks/list`) | the guarded function runs inside the task, so its result is already masked | tested in memory backend only; **not tested** with a Redis backend or separate worker processes (a worker process must call `sangop.configure(...)` itself, and its token vault is its own) |
 | Multi round-trip requests (`InputRequiredResult`, `inputRequests`) | Sangop does not look inside these interim results; any personal data placed in a prompt to the user is not masked by `@guard` | **not tested** |
-| `resultType` on all results | SDK-level | observed (`complete`) |
+| `resultType` on all results | SDK-level for `@guard`; the tool error that `sangop wrap` makes for a refused call has `resultType: "complete"` | tested with a real client |
 | SSE resumability removed | not used | n/a |
 | Resource-not-found `-32002` became `-32602`; new codes in `-32020..-32099` | no error code is hard-coded in Sangop | tested (source search) |
 | Roots, Sampling, Logging deprecated | not used by Sangop | tested (source search) |

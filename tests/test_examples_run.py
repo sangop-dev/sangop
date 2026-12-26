@@ -1,6 +1,7 @@
 """The three short examples in examples/ run as they are, offline, and print what they promise. Synthetic values only."""
 import asyncio
 import ipaddress
+import re
 import runpy
 import socket
 from pathlib import Path
@@ -146,7 +147,8 @@ def test_fastmcp_guarded_tool(offline, capsys):
     pytest.importorskip("fastmcp")
     runpy.run_path(str(EXAMPLES / "fastmcp_guarded_tool.py"), run_name="__main__")
     out = capsys.readouterr().out
-    assert "[PII_PAN_" in out and "[PII_PHONE_IN_" in out and "ABCPE1234F" not in out
+    assert "[PII_PAN_" in out and "[PII_PHONE_IN_" in out
+    assert not re.search(r"[A-Z]{5}[0-9]{4}[A-Z]|[6-9][0-9]{9}", re.sub(r"\[PII_\w+\]", "", out))       # nothing but the tokens
 
 
 def test_sql_guard_only(offline, capsys):
@@ -158,4 +160,5 @@ def test_sql_guard_only(offline, capsys):
 def test_ledger_verify(offline, capsys):
     runpy.run_path(str(EXAMPLES / "ledger_verify.py"), run_name="__main__")
     out = capsys.readouterr().out
-    assert "ledger OK: True" in out and "keyed" in out and "ABCPE1234F" not in out
+    assert "ledger OK: True" in out and "keyed" in out
+    assert "[PII_AADHAAR_" in out and "999941057058" not in out                 # UIDAI's published test UID

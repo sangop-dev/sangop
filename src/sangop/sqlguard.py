@@ -8,13 +8,17 @@ databases run but sqlglot drops as a comment (internal review 14 Nov 2026, H1). 
 
 from __future__ import annotations
 
+import contextlib
+import logging
 import re
+import threading
 from dataclasses import dataclass, field
-from typing import FrozenSet, Optional
+from typing import FrozenSet, Iterator, List, Optional
 
 import sqlglot
 from sqlglot import exp
 from sqlglot.errors import ParseError
+from sqlglot.tokens import TokenType
 
 # Functions that read files, reach other servers, change session state, take locks or burn CPU/time. Blocked in every
 # dialect even inside a plain SELECT (audit finding H5). The database's own read-only user remains the real defence;
@@ -414,6 +418,7 @@ REASON_CODES = {
     "SQL_VALUE_TOO_LARGE": "lpad/rpad or format() that can build a very large value",
     "SQL_FUNCTION_NOT_ALLOWED": "a function outside the allow-list",
     "SQL_RECURSIVE": "WITH RECURSIVE without allow_recursive=True",
+    "SQL_IN_TABLE": "IN followed by a name or a value instead of a list in round brackets or a sub-query",
     "SQL_FILE_PATH_TABLE": "a file path used as a table",
     "SQL_DENIED_TABLE": "a denied table",
     "SQL_TABLE_NOT_ALLOWED": "a table outside allowed_tables",
@@ -1050,10 +1055,123 @@ def _entry_matches(entry: str, ref: tuple, dialect: Optional[str], bare_any: boo
     return ref[1] in defaults
 
 
+# Databases that read recent and "recent" (lower case only) as one name, and in which a CTE under WITH RECURSIVE never
+# means a table of its own name (it means itself, or the query is an error).
+_KNOWN_CTE_RULES = ("postgres", "postgresql", "sqlite", "mysql")
+
+
+class _CteNames:
+    """Which names in FROM are CTEs. A name is one only where its CTE can be seen: in the query that the WITH belongs to and
+    in the CTEs written after it. In its own body only under WITH RECURSIVE. Wherever a database could read the name as a
+    table it counts as the table, so that the table rules apply: a name in other letters (API_KEYS, api_keys), or quoted
+    in one place only (except the lower-case names of _KNOWN_CTE_RULES), and the target of a write."""
+
+    def __init__(self, stmt: exp.Expression, dialect: Optional[str]) -> None:
+        self._known = (dialect or "").lower() in _KNOWN_CTE_RULES
+        self._names: dict = {}                   # id(With) -> {name as written: [(place in the WITH, quoted), ...]}
+        self._all: set = set()
+        for with_ in stmt.find_all(exp.With):
+            names = self._names[id(with_)] = {}
+            for i, cte in enumerate(with_.expressions):
+                alias = cte.args.get("alias")
+                ident = alias.this if isinstance(alias, exp.TableAlias) else alias
+                if isinstance(ident, exp.Identifier):
+                    names.setdefault(ident.name, []).append((i, bool(ident.args.get("quoted"))))
+        self._all.update(name for names in self._names.values() for name in names)
+
+    def seen_at(self, table: exp.Table) -> bool:
+        ident = table.this
+        if not isinstance(ident, exp.Identifier) or ident.name not in self._all:
+            return False
+        name, quoted = ident.name, bool(ident.args.get("quoted"))
+        either = self._known and name == name.lower()
+        node: exp.Expression = table
+        inside: Optional[int] = None             # the place of the CTE we come from, right below its WITH
+        in_query = recursive_part = False
+        below: Optional[exp.Expression] = None   # the child of ``node`` we come from
+        while node.parent is not None:
+            parent = node.parent
+            if isinstance(parent, exp.Query):
+                in_query = True
+            elif isinstance(parent, _WRITE_NODES) and not in_query and node.arg_key not in ("from_", "from", "using"):
+                return False                     # what the statement writes to
+            if isinstance(parent, exp.CTE):
+                # the right side of the body's own UNION: there every database reads the name as the CTE
+                recursive_part = isinstance(node, exp.SetOperation) and below is node.args.get("expression")
+            elif isinstance(parent, exp.With):
+                inside = node.index
+                for place, q in self._names[id(parent)].get(name, ()):
+                    if (q == quoted or either) and (place < inside or (
+                            place == inside and parent.args.get("recursive") and (self._known or recursive_part))):
+                        return True
+            else:
+                with_ = parent.args.get("with_") or parent.args.get("with")
+                if isinstance(with_, exp.With) and with_ is not node:
+                    if any(q == quoted or either for _, q in self._names.get(id(with_), {}).get(name, ())):
+                        return True
+            below, node = node, parent
+        return False
+
+
+def _is_placeholder(node: exp.Expression) -> bool:
+    """``?``, ``:ids``, ``@ids``, ``%s``, ``$1``. Some dialects read ``$1`` as a column of that name; quoted, it is a name."""
+    if isinstance(node, exp.Column) and isinstance(node.this, exp.Identifier) and not node.args.get("table"):
+        return not node.this.args.get("quoted") and re.fullmatch(r"\$\w+", node.name) is not None
+    return isinstance(node, (exp.Placeholder, exp.Parameter))
+
+
+def _name_after_in(stmt: exp.Expression, sql: str, dialect: Optional[str]) -> bool:
+    """True when anything but a list in round brackets, a sub-query, a placeholder or ``UNNEST(...)`` stands after an IN.
+
+    SQLite reads ``x IN name`` (also ``main.name``, ``'name'``, ``name(...)``) as the whole table ``name``, and sqlglot has no
+    Table node for it, so none of the table rules would see it. The rule names what may stand there; all else is refused."""
+    for node in stmt.find_all(exp.In):
+        after = node.args.get("field")
+        if after is not None:
+            if not _is_placeholder(after):
+                return True
+        elif not (node.args.get("query") or node.args.get("unnest") or isinstance(node.args.get("expressions"), list)):
+            return True
+    if "[" not in sql:
+        return False
+    # "IN [name]" is a table in SQLite; where "[" does not quote names, its tree is the same as that of "IN (name)"
+    tokens = sqlglot.tokenize(sql, read=dialect)
+    return any(a.token_type == TokenType.IN and b.token_type == TokenType.L_BRACKET for a, b in zip(tokens, tokens[1:]))
+
+
+_PARSER_LOG = logging.getLogger("sqlglot")
+_quiet_lock = threading.Lock()
+_quiet_threads: List[int] = []                  # the thread of every check that is running
+
+
+def _not_from_a_check(record: logging.LogRecord) -> bool:
+    return threading.get_ident() not in _quiet_threads      # a logger runs its filters in the thread that logs
+
+
+@contextlib.contextmanager
+def _parser_log_held_back() -> Iterator[None]:
+    """sqlglot's warnings quote the whole query. While a check runs, the records of this thread are dropped; other
+    threads log as usual, and the logger gets its own filter list back when the last check ends. The list is replaced,
+    not changed, so a thread that is just going through it does not miss one of the application's filters."""
+    me = threading.get_ident()
+    with _quiet_lock:
+        _quiet_threads.append(me)
+        if _not_from_a_check not in _PARSER_LOG.filters:
+            _PARSER_LOG.filters = [*_PARSER_LOG.filters, _not_from_a_check]
+    try:
+        yield
+    finally:
+        with _quiet_lock:
+            _quiet_threads.remove(me)
+            if not _quiet_threads:
+                _PARSER_LOG.filters = [f for f in _PARSER_LOG.filters if f is not _not_from_a_check]
+
+
 def check_sql(sql: str, policy: SqlPolicy = SqlPolicy()) -> SqlVerdict:
     """Judge one SQL statement against ``policy``. Never raises: any failure inside the guard is a block (L1)."""
     try:
-        return _check_sql(sql, policy)
+        with _parser_log_held_back():
+            return _check_sql(sql, policy)
     except Exception:            # RecursionError on very deep nesting, MemoryError, or anything unexpected
         return SqlVerdict(False, "query too complex (blocked, fail-closed)", sql, code="SQL_TOO_COMPLEX")
 
@@ -1218,14 +1336,19 @@ def _check_sql(sql: str, policy: SqlPolicy) -> SqlVerdict:
                                          "and a database statement_timeout if you need it", sql, stype,
                                   code="SQL_RECURSIVE")
 
-    ctes = {c.alias.lower() for c in stmt.find_all(exp.CTE) if c.alias}
+    if _name_after_in(stmt, sql, policy.dialect):
+        return SqlVerdict(False, "a name or a value right after IN blocked (SQLite reads it as a whole table): write "
+                                 "IN (SELECT ... FROM ...), or a list in round brackets", sql, stype,
+                          code="SQL_IN_TABLE")
+
+    cte_names = _CteNames(stmt, policy.dialect)
     refs = []                                   # (catalog, schema, name) of every real table, lower case
     for t in stmt.find_all(exp.Table):
         if isinstance(t.this, exp.Identifier) and set(t.name) & _PATH_CHARS:
             return SqlVerdict(False, f"file path used as a table blocked: {t.name!r}", sql, stype,
                               code="SQL_FILE_PATH_TABLE")
         ref = ((t.catalog or "").lower(), (t.db or "").lower(), t.name.lower())
-        if not ref[0] and not ref[1] and ref[2] in ctes:
+        if not ref[0] and not ref[1] and cte_names.seen_at(t):
             continue                            # a CTE name, not a table
         refs.append(ref)
     deny = {t.lower() for t in policy.denied_tables} | DEFAULT_DENIED_TABLES

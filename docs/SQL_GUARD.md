@@ -33,6 +33,7 @@ Each example below is blocked with the code in its row (checked by `tests/test_s
 | `SQL_VALUE_TOO_LARGE` | `lpad`/`rpad` or `format()` can build a very large value | `SELECT lpad('x', 1000000) LIMIT 1` | `dialect="postgres"` |
 | `SQL_FUNCTION_NOT_ALLOWED` | a function is not on the allow-list | `SELECT my_func(id) FROM t LIMIT 1` | `dialect="postgres"` |
 | `SQL_RECURSIVE` | `WITH RECURSIVE` without `allow_recursive=True` | `WITH RECURSIVE r(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM r) SELECT n FROM r LIMIT 10` | `dialect="postgres"` |
+| `SQL_IN_TABLE` | a name or a value stands right after `IN`, where a list in round brackets or a sub-query belongs (SQLite reads `x IN name` as the whole table `name`) | `SELECT id FROM orders WHERE id IN recent LIMIT 5` | default |
 | `SQL_FILE_PATH_TABLE` | a file path is used as a table | `SELECT * FROM 'data/x.csv' LIMIT 1` | `dialect="duckdb"` |
 | `SQL_DENIED_TABLE` | a table on `denied_tables` is read | `SELECT * FROM api_keys LIMIT 1` | `denied_tables={"api_keys"}` |
 | `SQL_TABLE_NOT_ALLOWED` | a table outside `allowed_tables` is read | `SELECT * FROM customers LIMIT 1` | `allowed_tables={"orders"}` |
@@ -41,6 +42,14 @@ Each example below is blocked with the code in its row (checked by `tests/test_s
 | `SQL_LIMIT_TOO_HIGH` | `LIMIT` is above `max_rows` | `SELECT id FROM orders LIMIT 5000` | default |
 | `SQL_NOT_STRING` | (set by `@guard`) the SQL argument is not a string or `None` | a call such as `run_query(query=123)` | any |
 | `SQL_AFTER_REVEAL` | (set by `@guard`) the query fails the check once its tokens are revealed (`detokenize_params`); the real code is in the ledger | a token that reveals to a value which breaks the query | any |
+
+`SQL_FILTER_REQUIRED` is a reminder for a forgotten filter, not a wall between tenants: the value in the filter is not checked.
+
+After `IN` only a list in round brackets, a sub-query, a placeholder or `UNNEST(...)` may stand; a name or a value there is
+refused in every dialect, because SQLite reads `x IN name` as the whole table `name`. Which placeholders pass depends on the
+dialect, whose parser has to read them: `?` and `:ids` pass in each dialect named on this page. `%s` passes for `postgres`, but
+not for `mysql` and not when no dialect is set. `@ids` passes for `sqlite`, `mysql` and when no dialect is set, but not for
+`duckdb` and, depending on the installed sqlglot version, not for `snowflake` and `postgres`. `IN (?, ?)` passes in all of these.
 
 `sql_mode="shadow"` does not block: it writes the same code to the ledger and lets the query run, so you can see what
 enforce mode would do before you turn it on. `SqlPolicy(rewrite_limit=True)` adds or lowers the `LIMIT` instead of
@@ -65,7 +74,8 @@ blocking `SQL_LIMIT_REQUIRED` / `SQL_LIMIT_TOO_HIGH`.
   its own way, may not be judged as your database reads it.
 - **Text built at run time is not recognised as a query** (for example `'SEL' || 'ECT ...'`). Functions that run
   text as a query are blocked by name.
-- **It checks the one argument you name** in `sql_param`. Other arguments, and SQL that your tool builds itself, are
+- **It checks the one argument you name** in `sql_param` (in `sangop wrap`, experimental: the arguments you name with
+  `--sql-arg`). Other arguments, and SQL that your tool builds itself, are
   not checked.
 
 More limits: [README, Known limits](../README.md#known-limits-open-core).

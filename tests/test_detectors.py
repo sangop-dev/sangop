@@ -51,5 +51,5 @@ def test_plain_text_has_no_findings():
 
 
 def test_mask_never_shows_full_value():
-    assert mask_value(PAN) == "AB******4F"
+    assert mask_value(PAN) == PAN[:2] + "******" + PAN[-2:]
     assert PAN not in mask_value(PAN)

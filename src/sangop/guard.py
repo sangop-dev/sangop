@@ -29,17 +29,19 @@ import inspect
 import secrets as _secrets
 import string
 import sys as _sys
+import threading
 import time
 from collections import Counter
 from dataclasses import dataclass
 from types import FrameType, TracebackType
 from typing import Any, Callable, Iterable, Optional, Union
 
-from .audit import AuditLedger
+from .audit import AuditLedger, LedgerError
 from . import plugins as _plugins
-from .detectors import known_kinds, rules_info
+from .detectors import find_all, known_kinds, rules_info
 from .sqlguard import SqlPolicy, check_sql
-from .tokenizer import MEDIA_MODES, MODES, Vault, check_max_entries, detokenize_obj, scrub_obj, scrub_text
+from .tokenizer import (MEDIA_MODES, MODES, OpenedVault, Vault, check_max_entries, detokenize_obj, redact_values, scrub_obj,
+                        scrub_text)
 
 
 class SangopBlocked(Exception):
@@ -70,6 +72,7 @@ class _State:
 
 
 _STATE = _State(vault=Vault(), ledger=None)
+_CONFIGURE_LOCK = threading.Lock()
 _MISSING = object()
 # BaseException subclasses that are control flow of the interpreter itself: re-raised untouched.
 _PASS_THROUGH = (GeneratorExit,)
@@ -111,12 +114,15 @@ def configure(
     if unknown:
         raise TypeError(f"configure() got an unexpected keyword argument {unknown[0]!r} "
                         f"(no installed Sangop rules plugin accepts it; active rules: {rules_info()['name']})")
-    if _STATE.ledger is not None:
-        _STATE.ledger.close()
-    _STATE.vault = Vault(session_key, max_entries=vault_max_entries, on_full=_vault_full)
-    _STATE.ledger = AuditLedger(ledger_path, key=ledger_key) if ledger_path else None
-    _STATE.selftest_done = False
-    _STATE.media_mode = media_mode
+    # the new ledger first: when it cannot be opened, everything stays as it was
+    ledger = AuditLedger(ledger_path, key=ledger_key) if ledger_path else None
+    vault = Vault(session_key, max_entries=vault_max_entries, on_full=_vault_full)
+    with _CONFIGURE_LOCK:
+        old = _STATE.ledger
+        # one step, so that a call in another thread does not see half of it
+        _STATE.__dict__.update(vault=vault, ledger=ledger, selftest_done=False, media_mode=media_mode)
+    if old is not None:
+        old.close()                                  # waits for a row that is being written; see _log
     if media_mode == "allow":
         _log("media_allow_default", {
             "media_mode": "allow",
@@ -279,18 +285,65 @@ def _clear_locals(exc: BaseException, done: tuple = ()) -> None:
         tb = nxt
 
 
+def _holds_bytes(v: Any) -> bool:
+    """Bytes in ``v`` or in the built-in containers inside it; each container is looked into once, so a loop ends."""
+    stack, seen = [v], set()
+    while stack:
+        x = stack.pop()
+        if isinstance(x, (bytes, bytearray)):
+            return True
+        if isinstance(x, (list, tuple, dict, set, frozenset)) and id(x) not in seen:
+            seen.add(id(x))
+            stack.extend(x)
+            if isinstance(x, dict):
+                stack.extend(x.values())
+    return False
+
+
+def _message_of(exc: Exception, scrub: Callable[[Any], Any]) -> str:
+    """``str(exc)``. Bytes among its arguments are scrubbed as bytes first: ``str()`` writes them as ``b'...'``, and in
+    UTF-16 that has a ``\\x00`` after every character, so no value in it would be recognised any more."""
+    args = exc.args
+    if not _holds_bytes(args):
+        return f"{exc}"
+    try:
+        exc.args = tuple(scrub(a) if _holds_bytes(a) else a for a in args)
+        return f"{exc}"
+    finally:
+        exc.args = args
+
+
+class _Record(dict):
+    """The ledger record of one call. ``opened``: the ``(kind, value)`` pairs that this call revealed to its tool. They are an
+    attribute and not a key, so they never get into the ledger, and they are dropped when the call ends with an error."""
+    opened: tuple = ()
+
+
 def _effective_kinds(kinds: Optional[tuple]) -> Optional[tuple]:
     """Apply the installed plugins' kinds filters to a guard's ``kinds`` filter (read at call time)."""
     return _plugins.filter_kinds(kinds)
 
 
 def _log(event: str, record: dict) -> None:
-    if _STATE.ledger is not None:
-        _STATE.ledger.append(event, record)
+    while True:
+        ledger = _STATE.ledger
+        if ledger is None:
+            return
+        try:
+            ledger.append(event, record)
+            return
+        except LedgerError:
+            if not ledger.closed or _STATE.ledger is ledger:
+                raise
+            # configure() closed it a moment ago in another thread: the event belongs into the new one
 
 
 def selftest() -> dict:
-    """Canary test: proves the filters are live. Uses synthetic values only."""
+    """Canary test: proves the filters are live. Uses synthetic values only.
+
+    The kinds filters of installed plugins apply here too, as they do to a guarded call: every canary whose kind they
+    leave on must be masked, and at least one must be left on. ``plugins`` names the loaded plugins, ``pii_kinds_off``
+    the canary kinds that a plugin switched off. Raises RuntimeError when the test fails."""
     canary_aadhaar = "999941057058"           # UIDAI's published test UID, not a person's number
     az = string.ascii_uppercase               # PAN-shaped canary is made at run time, never written in the file
     canary_pan = (_secrets.choice(az) + _secrets.choice(az) + _secrets.choice(az) + "P" + _secrets.choice(az)
@@ -298,10 +351,17 @@ def selftest() -> dict:
     canary_email = "canary." + str(_secrets.randbelow(9000) + 1000) + "@" + "example.org"   # reserved domain
     probe = f"canary {canary_aadhaar} {canary_pan} {canary_email}"
     tmp = Vault()
-    out, counts = scrub_text(probe, tmp, "tokenize")
+    names = _plugins.loaded_plugins()
+    kinds = _effective_kinds(None)
+    out, counts = scrub_text(probe, tmp, "tokenize", kinds)
+    canaries = {"AADHAAR": canary_aadhaar, "PAN": canary_pan, "EMAIL": canary_email}
+    on = [k for k in canaries if kinds is None or k in kinds]
     sql_blocked = not check_sql("DROP TABLE users").allowed
-    ok = (canary_aadhaar not in out) and (canary_pan not in out) and (canary_email not in out) and sql_blocked
-    result = {"ok": ok, "pii_kinds": sorted(counts), "sql_drop_blocked": sql_blocked, "rules": rules_info()["name"]}
+    ok = bool(on) and all(canaries[k] not in out for k in on) and sql_blocked
+    result = {"ok": ok, "pii_kinds": sorted(counts), "sql_drop_blocked": sql_blocked, "rules": rules_info()["name"],
+              "plugins": names}
+    if len(on) < len(canaries):
+        result["pii_kinds_off"] = sorted(set(canaries) - set(on))
     _log("selftest", result)
     _STATE.selftest_done = True
     if not ok:
@@ -327,7 +387,10 @@ def guard(
     detokenize_params : names of arguments whose tokens get their real value back inside this trusted tool.
     detokenize_kinds : REQUIRED with ``detokenize_params``: the token kinds that may be revealed, e.g.
         ``("PHONE_IN",)``; other tokens stay tokens. ``"*"`` reveals every kind and is marked in the ledger.
-        Every reveal writes a ``detokenize`` event (counts by kind, never the values).
+        Every reveal writes a ``detokenize`` event (counts by kind, never the values). The exact text of a revealed value
+        is replaced again in everything the tool gives back (results, items, errors).
+    kinds : the kinds to mask, e.g. ``("PAN", "EMAIL")`` (default None: all of them). An empty list, or a name that no active
+        rule has, raises ValueError.
     media_mode : "block" | "allow" | None (default: the ``configure(media_mode=...)`` value, itself "block").
         Media (images, PDFs, Office files, archives, audio) is never scanned for personal data. "block"
         replaces it and writes ``media_blocked``; "allow" passes it unchanged and writes ``media_unscanned``.
@@ -352,7 +415,13 @@ def guard(
                 raise ValueError(f"detokenize_kinds must be a non-empty subset of the known kinds; got {list(detokenize_kinds)}")
     else:
         detok_kinds = None
-    kinds_t = tuple(kinds) if kinds is not None else None
+    kinds_t = None
+    if kinds is not None:
+        kinds_t = (kinds,) if isinstance(kinds, str) else tuple(kinds)
+        known = known_kinds()
+        if isinstance(kinds, str) or not kinds_t or any(k not in known for k in kinds_t):
+            raise ValueError(f"kinds must be a non-empty tuple or list of known kinds (written as in {sorted(known)}); got "
+                             f"{kinds if isinstance(kinds, str) else list(kinds_t)!r}")
 
     def decorator(fn: Callable) -> Callable:
         sig = inspect.signature(fn)
@@ -373,7 +442,7 @@ def guard(
             else:
                 bound.arguments[varkw][sql_param] = value
 
-        def _sql_gate(bound: inspect.BoundArguments, record: dict, revealed: bool) -> None:
+        def _sql_gate(bound: inspect.BoundArguments, record: _Record, revealed: bool) -> None:
             """Check the SQL argument; block (enforce) or log (shadow). ``revealed``: tokens in it were just turned
             back into real values, so its text is not logged and the message to the model names no detail."""
             value = _sql_get(bound)
@@ -392,13 +461,19 @@ def guard(
                 allowed, stype, sql_out = False, None, None
                 reason = f"the SQL argument {sql_param!r} is not a string ({type(value).__name__})"
                 code = "SQL_NOT_STRING"
+            known: list = []
+            if isinstance(value, str) and (not allowed or sql_out != value):
+                # the reason names tables and functions in lower case, and a rewritten query has its own spelling: look for
+                # the values that stand in the query itself
+                known = [*((f.kind, f.value) for f in find_all(value)), *record.opened]
+            reason = redact_values(reason, known)
             if revealed:
-                entry = {"allowed": allowed, "reason": scrub_text(reason, Vault(), "redact")[0], "type": stype,
+                entry = {"allowed": allowed, "reason": reason, "type": stype,
                          "text": "(not logged: contains revealed values)"}
                 record["sql_after_detokenize"] = entry
             else:
                 entry = {"allowed": allowed, "reason": reason, "type": stype,
-                         "text": scrub_text(sql_out, Vault(), "redact")[0][:2000] if sql_out is not None else ""}
+                         "text": redact_values(sql_out, known)[:2000] if sql_out is not None else ""}
                 record["sql"] = entry
             if not allowed:
                 entry["mode"] = sql_mode
@@ -407,6 +482,10 @@ def guard(
                     record["outcome"] = "blocked"
                     _log("tool_call", record)
                     if revealed:
+                        # no revealed value may stay in the locals of these frames (M2)
+                        bound.arguments.clear()
+                        record.opened = ()
+                        value = verdict = sql_out = known = None  # type: ignore[assignment]
                         # the message names no detail of the revealed query: a fixed code; the real one is in the ledger
                         raise SangopBlocked("[SQL_AFTER_REVEAL] Sangop blocked this query: with its tokens revealed it "
                                             "does not pass the SQL check (details in the audit log)")
@@ -419,14 +498,17 @@ def guard(
                 selftest()
             bound = sig.bind(*args, **kwargs)
             bound.apply_defaults()
-            record: dict = {"tool": tool, "purpose": purpose, "pii_mode": pii_mode}
+            record = _Record(tool=tool, purpose=purpose, pii_mode=pii_mode)
             if sql_param:
                 _sql_gate(bound, record, revealed=False)
             sql_before = _sql_get(bound) if sql_param else _MISSING
             revealed: Counter = Counter()
+            opened: dict = {}
             for name in detok:
                 if name in bound.arguments:
-                    bound.arguments[name] = detokenize_obj(bound.arguments[name], _STATE.vault, detok_kinds, revealed)
+                    bound.arguments[name] = detokenize_obj(bound.arguments[name], _STATE.vault, detok_kinds, revealed, opened)
+            record.opened = tuple(opened)
+            opened = {}
             if sql_param and _sql_get(bound) is not sql_before and _sql_get(bound) != sql_before:
                 # F3: the tool must never receive SQL the guard has not checked in that exact form
                 _sql_gate(bound, record, revealed=True)
@@ -450,17 +532,24 @@ def guard(
             record["duration_ms"] = round((time.perf_counter() - t0) * 1000, 3)
             _log("tool_call", record)
 
-        def _scrub(value: Any, counts: Counter, record: Optional[dict] = None) -> Any:
+        def _kinds_for(record: _Record) -> Optional[tuple]:
+            """L1: a kind this call revealed must be masked again on the way out, whatever the ``kinds`` filter says."""
             k = _effective_kinds(kinds_t)
-            if k is not None and record and record.get("detokenized"):
-                # L1: a value this call revealed must be masked again on the way out, whatever the ``kinds`` filter says
+            if k is not None and record.get("detokenized"):
                 k = tuple(sorted(set(k) | set(record["detokenized"])))
+            return k
+
+        def _vault_for(record: _Record) -> Any:
+            return OpenedVault(_STATE.vault, record.opened) if record.opened else _STATE.vault
+
+        def _scrub(value: Any, counts: Counter, record: _Record) -> Any:
+            k = _kinds_for(record)
             events: list = []
             stats: dict = {}
             media_events: list = []
             mm = media_mode or _STATE.media_mode
-            key = getattr(_STATE.ledger, "_key", None) if _STATE.ledger is not None else None
-            scrubbed, c = scrub_obj(value, _STATE.vault, pii_mode, k, Counter(), _events=events, _stats=stats,
+            key = getattr(_STATE.ledger, "_key", None)
+            scrubbed, c = scrub_obj(value, _vault_for(record), pii_mode, k, Counter(), _events=events, _stats=stats,
                                     media_mode=mm, _media_events=media_events, _media_key=key)
             counts.update(c)
             for ev in media_events:
@@ -481,7 +570,7 @@ def guard(
                                                          "pii_mode": pii_mode, **ev})
             return scrubbed
 
-        def _scrub_in_place(exc: BaseException, done: tuple = ()) -> BaseException:
+        def _scrub_in_place(exc: BaseException, record: _Record, done: tuple = ()) -> BaseException:
             """F7: a BaseException that is not an Exception (KeyboardInterrupt, SystemExit, CancelledError, a library's
             own) keeps its type, so the interpreter still treats it the same way; its message, arguments and
             attributes are scrubbed and chained exceptions are dropped. A BaseExceptionGroup is rebuilt with
@@ -489,17 +578,15 @@ def guard(
             that holds a traceback or a frame, or a container holding one, has it dropped (its frames hold raw
             locals). ``done`` lists the tool's own
             coroutine/generator frames that are finished (see ``_clear_locals``)."""
-            k = _effective_kinds(kinds_t)
+            k, vault = _kinds_for(record), _vault_for(record)
 
             def s(v: Any) -> Any:
                 v = _drop_frames(v)                  # L-D: also inside lists, tuples, dicts and sets
                 if v is None:
                     return None
                 if isinstance(v, str):
-                    return scrub_text(v, _STATE.vault, pii_mode, k)[0]
-                if v is None or isinstance(v, (bool, int, float)):
-                    return v
-                return scrub_obj(v, _STATE.vault, pii_mode, k, Counter())[0]
+                    return scrub_text(v, vault, pii_mode, k)[0]
+                return scrub_obj(v, vault, pii_mode, k, Counter())[0]     # a number can be a value too
 
             def differs(a: Any, b: Any) -> bool:
                 try:
@@ -562,7 +649,7 @@ def guard(
                 # a subclass may override the ``exceptions`` or ``message`` property; split(), repr and the
                 # traceback printer read the tuple and text the group really stores, so read those (12/2026)
                 # L-K, review of 14 Dec 2026: a GeneratorExit inside a group keeps its type but is scrubbed in place
-                subs = [_scrub_in_place(e, done) if isinstance(e, _PASS_THROUGH) else _error_for(e, done)
+                subs = [_scrub_in_place(e, record, done) if isinstance(e, _PASS_THROUGH) else _error_for(e, record, done)
                         for e in _group_parts(exc, group_type)]
                 msg = s(_group_message(exc, group_type))
 
@@ -599,7 +686,7 @@ def guard(
                 exc.args = tuple(s(a) for a in exc.args)
             except Exception:  # noqa: BLE001
                 exc.args = ()
-            if isinstance(exc, SystemExit) and isinstance(exc.code, str):
+            if isinstance(exc, SystemExit):
                 exc.code = s(exc.code)
             scrub_fields(exc)
             exc.__cause__ = None
@@ -608,22 +695,35 @@ def guard(
             _clear_locals(exc, done)
             return exc
 
-        def _error_for(exc: BaseException, done: tuple = ()) -> BaseException:
+        def _error_for(exc: BaseException, record: _Record, done: tuple = ()) -> BaseException:
             """The exception to raise to the caller: the original in shadow mode, else a scrubbed SangopToolError
-            (or, for a BaseException that is not an Exception, the same exception scrubbed in place)."""
-            if pii_mode == "shadow" or isinstance(exc, (SangopBlocked, SangopToolError) + _PASS_THROUGH):
+            (or, for a BaseException that is not an Exception, the same exception scrubbed in place). An error of a
+            guarded tool inside this one is passed on; when this call revealed a value it is scrubbed in place first,
+            because the tool inside does not know that value."""
+            if pii_mode == "shadow" or isinstance(exc, _PASS_THROUGH):
                 return exc
+            if isinstance(exc, (SangopBlocked, SangopToolError)):
+                return _scrub_in_place(exc, record, done) if record.opened else exc
             if not isinstance(exc, Exception):
-                return _scrub_in_place(exc, done)
-            text, _ = scrub_text(f"{exc}", _STATE.vault, pii_mode, _effective_kinds(kinds_t))
+                return _scrub_in_place(exc, record, done)
+            k, vault = _kinds_for(record), _vault_for(record)
+            message = _message_of(exc, lambda v: scrub_obj(v, vault, pii_mode, k, Counter())[0])
+            text, _ = scrub_text(message, vault, pii_mode, k)
             etype = type(exc).__name__
             return SangopToolError(f"tool '{tool}' failed ({etype}): {text}"[:2000], etype)
 
-        def _fail(exc: BaseException, record: dict, counts: Counter, t0: float, done: tuple = ()) -> BaseException:
+        def _fail(exc: BaseException, record: _Record, counts: Counter, t0: float, done: tuple = ()) -> BaseException:
             _finish(record, counts, "error", t0, error_type=type(exc).__name__)
-            return _error_for(exc, done)
+            return _last_error(exc, record, done)
 
-        def _iter_scrub(it: Any, record: dict, t0: float):
+        def _last_error(exc: BaseException, record: _Record, done: tuple) -> BaseException:
+            """``_error_for`` at the end of a call: the revealed values are not needed after it (M2)."""
+            try:
+                return _error_for(exc, record, done)
+            finally:
+                record.opened = ()
+
+        def _iter_scrub(it: Any, record: _Record, t0: float):
             counts: Counter = Counter()
             outcome, err, n = "incomplete", None, 0
             own = getattr(it, "gi_frame", None)      # the tool's own generator frame, captured before it runs
@@ -644,11 +744,11 @@ def guard(
                     _finish(record, counts, outcome, t0, items=n)
             if err is not None:
                 # M2: no raw value may stay in this frame's locals (Sentry-style tools read them from the traceback)
-                exc = _error_for(err, _done_frame(it, own))
+                exc = _last_error(err, record, _done_frame(it, own))
                 err = it = item = out = own = None
                 raise exc
 
-        async def _aiter_scrub(it: Any, record: dict, t0: float):
+        async def _aiter_scrub(it: Any, record: _Record, t0: float):
             counts: Counter = Counter()
             outcome, err, n = "incomplete", None, 0
             own = getattr(it, "ag_frame", None)      # the tool's own async generator frame, captured before it runs
@@ -669,11 +769,11 @@ def guard(
                     _finish(record, counts, outcome, t0, items=n)
             if err is not None:
                 # M2: no raw value may stay in this frame's locals (Sentry-style tools read them from the traceback)
-                exc = _error_for(err, _done_frame(it, own))
+                exc = _last_error(err, record, _done_frame(it, own))
                 err = it = item = out = own = None
                 raise exc
 
-        async def _await_scrub(aw: Any, record: dict, t0: float, levels: int) -> Any:
+        async def _await_scrub(aw: Any, record: _Record, t0: float, levels: int) -> Any:
             """Review of 26 Nov 2026, run 3 (H-C): a tool that is not an ``async def`` can still return an awaitable
             (an async tool behind a plain decorator, an object with an async ``__call__``, a function returning a
             coroutine). The guard awaits it here and masks the result; an exception from it is handled like in
@@ -714,7 +814,7 @@ def guard(
                                     f"{levels} levels deep and cannot be masked")
             return _after(result, record, t0)
 
-        def _after(result: Any, record: dict, t0: float) -> Any:
+        def _after(result: Any, record: _Record, t0: float) -> Any:
             # Lazy results are wrapped so every item is scrubbed (audit finding H3).
             if isinstance(result, collections.abc.AsyncIterator):
                 return _aiter_scrub(result, record, t0)

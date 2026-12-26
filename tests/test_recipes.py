@@ -13,7 +13,6 @@ from pathlib import Path
 
 import pytest
 import sqlglot
-from conftest import PHONE
 from test_examples_run import offline  # noqa: F401  (fixture: loopback allowed, every other host blocked)
 
 import sangop
@@ -137,7 +136,7 @@ NO_FILTER = "SELECT id, phone FROM orders LIMIT 5"
 def test_fastmcp_recipe_shadow_mode_changes_nothing_and_counts_would_blocks(offline, monkeypatch):  # noqa: F811
     pytest.importorskip("fastmcp")
     mod = _load("fastmcp_shadow_then_enforce", monkeypatch, "shadow")
-    assert _call(mod.mcp, GOOD).structured_content["result"][0]["phone"] == PHONE   # shadow: unchanged
+    assert _call(mod.mcp, GOOD).structured_content["result"][0]["phone"] == mod.PHONE   # shadow: unchanged
     assert _call(mod.mcp, NO_FILTER).structured_content["result"][0]["id"] == "ORD-2026-000123"  # ran, logged
     s = sangop.get_ledger().summary()
     assert s["sql_would_block"] == {"SQL_FILTER_REQUIRED": 1} and s["sql_blocked"] == {}
@@ -149,7 +148,7 @@ def test_fastmcp_recipe_enforce_mode_masks_and_blocks(offline, monkeypatch):  # 
     from fastmcp.exceptions import ToolError
     mod = _load("fastmcp_shadow_then_enforce", monkeypatch, "enforce")
     row = _call(mod.mcp, GOOD).structured_content["result"][0]
-    assert row["phone"].startswith("[PII_PHONE_IN_") and PHONE not in repr(row)
+    assert row["phone"].startswith("[PII_PHONE_IN_") and mod.PHONE not in repr(row)
     assert row["id"] == "ORD-2026-000123"
     with pytest.raises(ToolError, match=r"\[SQL_FILTER_REQUIRED\]"):
         _call(mod.mcp, NO_FILTER)

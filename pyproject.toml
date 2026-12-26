@@ -1,6 +1,6 @@
 [project]
 name = "sangop"
-version = "2026.12.1"
+version = "2027.1.0"
 description = "Local guard for the MCP/FastMCP tools you wrap: masks Indian identifiers and secrets, blocks risky SQL, hash-chained audit log (tamper-evident with a key and anchor). No network."
 readme = "README.md"
 license = "Apache-2.0"

@@ -3,6 +3,8 @@ import sys
 import time
 
 import pytest
+from conftest import AADHAAR_SPACED, PHONE
+from synthetic import cut
 
 from sangop import find_all, scrub_text  # noqa: F401
 
@@ -17,11 +19,11 @@ def _timed(text):
 
 
 @pytest.mark.parametrize("unit,count", [
-    ("x 9876543210 ", 20000),                 # plain mobile numbers
-    ("x 9876 543210 ", 20000),                # grouped
+    (f"x {PHONE} ", 20000),                   # plain mobile numbers
+    (f"x {cut(PHONE, (4, 6))} ", 20000),      # grouped
     ("a@b.co ", 40000),                       # emails
-    ("x 2345 6789 0124 ", 15000),             # Aadhaar-shaped groups (many fail the checksum; cost of trying)
-])
+    (f"x {AADHAAR_SPACED} ", 15000),          # Aadhaar-shaped groups
+], ids=["mobiles", "mobiles in groups", "e-mails", "Aadhaar in groups"])
 def test_many_findings_are_fast(unit, count):
     text = unit * count
     assert len(text) >= 240_000
@@ -30,13 +32,13 @@ def test_many_findings_are_fast(unit, count):
 
 
 def test_results_unchanged_on_small_input():
-    text = "call 9876543210 or mail a@b.co; Aadhaar 2345 6789 0124?"
+    text = f"call {PHONE} or mail a@b.co; Aadhaar {AADHAAR_SPACED}?"
     kinds = [(f.kind, text[f.start:f.end]) for f in find_all(text)]
-    assert ("PHONE_IN", "9876543210") in kinds and ("EMAIL", "a@b.co") in kinds
+    assert kinds == [("PHONE_IN", PHONE), ("EMAIL", "a@b.co"), ("AADHAAR", AADHAAR_SPACED)]
 
 
 def test_overlap_resolution_is_deterministic_and_non_overlapping():
-    text = "x 9876543210 y 98765 43210 z +91 98765 43210 w " * 2000
+    text = f"x {PHONE} y {cut(PHONE, (5, 5))} z +91 {cut(PHONE, (5, 5))} w " * 2000
     found = find_all(text)
     assert all(a.end <= b.start for a, b in zip(found, found[1:]))
     assert found == find_all(text)

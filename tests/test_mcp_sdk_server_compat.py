@@ -8,15 +8,13 @@ import sys
 import textwrap
 
 import pytest
+from conftest import PAN, PHONE
 
 import sangop
 
 pytest.importorskip("mcp.server.mcpserver")
 from mcp.client import Client  # noqa: E402
 from mcp.server.mcpserver import MCPServer  # noqa: E402
-
-PAN = "ABCPE1234F"
-PHONE = "9876543210"
 
 
 @pytest.fixture(autouse=True)

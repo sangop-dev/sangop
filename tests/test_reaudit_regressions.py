@@ -344,8 +344,12 @@ def test_m4_old_unkeyed_rows_then_keyed_rows_verify(tmp_path, monkeypatch):
     old.close()
     new = AuditLedger(p, key=KEY)
     _fill(new, 2)
-    rep = new.verify_report()
+    rep = new.verify_report(allow_unkeyed=True)
     assert rep["ok"] and rep["mode"] == "mixed" and rep["rows"] == 5
+    assert new.verify(allow_unkeyed=True) == (True, 5, None)
+    # by default the older plain rows are not accepted: a ledger rewritten without the key looks the same
+    rep = new.verify_report()
+    assert rep["ok"] is False and rep["mode"] == "mixed" and "--allow-unkeyed" in rep["message"]
 
 
 def test_m4_configure_passes_the_key(tmp_path):

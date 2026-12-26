@@ -54,7 +54,7 @@ def test_h4_attribute_notation_aggregates_are_row_folding(sql, dialect):
 
 
 @pytest.mark.parametrize("sql", [
-    "SELECT tag_aggregate_count FROM orders WHERE tenant_id = 5 LIMIT 20",     # Shield's own false-positive case
+    "SELECT tag_aggregate_count FROM orders WHERE tenant_id = 5 LIMIT 20",     # the review's own false-positive case
     "SELECT o.aggregate_id, o.total FROM orders o WHERE o.tenant_id = 5 LIMIT 20",
 ])
 def test_h4_ordinary_columns_with_agg_inside_stay_allowed(sql):

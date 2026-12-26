@@ -10,14 +10,14 @@ pip install sangop
 
 Try it yourself: `python examples/demo_india.py` (from a copy of this repository)
 
-[Known limits](#known-limits-open-core) | [SECURITY.md](SECURITY.md) | [SHARED_RESPONSIBILITY.md](SHARED_RESPONSIBILITY.md)
+[Known limits](#known-limits-open-core) | [SECURITY.md](https://github.com/sangop-dev/sangop/blob/main/SECURITY.md) | [SHARED_RESPONSIBILITY.md](https://github.com/sangop-dev/sangop/blob/main/SHARED_RESPONSIBILITY.md)
 
 # Sangop
 
 *Sangop (संगोप, from Sanskrit sam + gup, roughly "to guard well" - the name is an aim, not a promise).*
 
-[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
-[![Python 3.10 to 3.13](https://img.shields.io/badge/python-3.10%20%7C%203.11%20%7C%203.12%20%7C%203.13-blue.svg)](pyproject.toml)
+[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](https://github.com/sangop-dev/sangop/blob/main/LICENSE)
+[![Python 3.10 to 3.13](https://img.shields.io/badge/python-3.10%20%7C%203.11%20%7C%203.12%20%7C%203.13-blue.svg)](https://github.com/sangop-dev/sangop/blob/main/pyproject.toml)
 
 **A local, deterministic guard for the AI-agent tools you wrap with `@guard` (and, experimentally, for the results of
 stdio MCP servers via `sangop wrap`), built for Indian identifiers: it masks the identifiers and secrets it recognises
@@ -35,7 +35,7 @@ sangop demo     # masking, SQL blocking and the audit ledger in one command
 
 Then wrap your own tool: see [Protect an MCP tool](#protect-an-mcp-tool) (FastMCP example).
 
-Recipes for FastMCP, PostgreSQL, MySQL and MCP servers you did not write: [docs/recipes/](docs/recipes/).
+Recipes for FastMCP, PostgreSQL, MySQL and MCP servers you did not write: [docs/recipes/](https://github.com/sangop-dev/sangop/tree/main/docs/recipes).
 
 ## Trust facts
 
@@ -50,22 +50,22 @@ Recipes for FastMCP, PostgreSQL, MySQL and MCP servers you did not write: [docs/
 - Audit ledger rows carry `ts_utc`. The chain is HMAC-SHA256 when `SANGOP_LEDGER_KEY` is set and plain SHA-256
   otherwise, and `sangop audit verify` says which ([audit.py](https://github.com/sangop-dev/sangop/blob/main/src/sangop/audit.py)).
   `sangop audit export` (JSON Lines) and `sangop audit summary` read it without changing it; Sangop never deletes
-  rows, rotation is yours ([Audit ledger](docs/AUDIT_LEDGER.md)).
+  rows, rotation is yours ([Audit ledger](https://github.com/sangop-dev/sangop/blob/main/docs/AUDIT_LEDGER.md)).
 - Security advisories are published on GitHub, for example
   [GHSA-vrxg-3hp7-xr84](https://github.com/sangop-dev/sangop/security/advisories/GHSA-vrxg-3hp7-xr84).
 
 ## Security model and known limits (short)
 
 - Tools wrapped with `@guard` are covered. Other tools can be covered with the experimental `sangop wrap` proxy
-  (results only, stdio only); without it they are not.
+  (stdio only: the results, and with `--sql-arg` the SQL in the arguments you name); without it they are not.
 - What a tool returns is scrubbed; the arguments the agent sends are not.
 - Detection is patterns plus checksums: formats it does not know pass through unchanged.
 - The SQL guard is a second layer behind a least-privilege, read-only database role, not a replacement for it
-  ([what it blocks and what it does not do](docs/SQL_GUARD.md)).
+  ([what it blocks and what it does not do](https://github.com/sangop-dev/sangop/blob/main/docs/SQL_GUARD.md)).
 - PostgreSQL and SQLite are tested in depth; MySQL/MariaDB and other dialects are experimental.
 - Images, PDFs, Office files and audio are blocked by default, not scanned.
 - The audit ledger is a local SQLite file that Sangop never trims: export, rotate and keep it as your own rules
-  require ([Audit ledger: retention and rotation](docs/AUDIT_LEDGER.md#retention-and-rotation)).
+  require ([Audit ledger: retention and rotation](https://github.com/sangop-dev/sangop/blob/main/docs/AUDIT_LEDGER.md#retention-and-rotation)).
 - The token vault is per process and in memory: another process or server instance cannot reverse its tokens.
 - Full details: [Security model](#security-model-read-before-use) and [Known limits](#known-limits-open-core).
 
@@ -136,9 +136,9 @@ ledger checks out. Set `SANGOP_LEDGER_KEY` (see `sangop keygen`) to make the led
   `sangop.configure()` has set a ledger path (the default path is `.sangop/audit.db`).
 - **No network, no telemetry.** It runs inside your process and opens no connections (`tests/test_no_network.py`).
 
-> **Status: 2026.12 alpha.** Engineering aid only.
+> **Status: 2027.1 alpha.** Engineering aid only.
 > **Not legal advice, and not a compliance guarantee.**
-> See [Shared responsibility](SHARED_RESPONSIBILITY.md) and the [Disclaimer](#disclaimer).
+> See [Shared responsibility](https://github.com/sangop-dev/sangop/blob/main/SHARED_RESPONSIBILITY.md) and the [Disclaimer](#disclaimer).
 
 ## How it is built
 
@@ -193,15 +193,16 @@ should print `OK`. All data is invented and generated at run time.
 To run the same tools as a real stdio MCP server: `python examples/quickstart/server.py` (or `... shadow`);
 `examples/quickstart/claude_desktop_config.example.json` shows the shape of a host config with placeholder paths
 (we have not run it in every MCP host; check yours). The step-by-step adoption path (scan, shadow, enforce) is in
-[`examples/quickstart/ladder.md`](examples/quickstart/ladder.md).
+[`examples/quickstart/ladder.md`](https://github.com/sangop-dev/sangop/blob/main/examples/quickstart/ladder.md).
 
 **What Sangop does not do** (details in Known limits below): it does not detect names or addresses that have no
 pattern, bank account numbers, digits written in Indian scripts (open core), or anything outside tool calls that go
 through `@guard`; it can mask values that are not personal data; it is a pattern matcher, not a judge of your data. Who is responsible for what:
-[Shared responsibility](SHARED_RESPONSIBILITY.md).
+[Shared responsibility](https://github.com/sangop-dev/sangop/blob/main/SHARED_RESPONSIBILITY.md).
 
 ## Protect an MCP tool
 
+<!-- readme-mcp-example:code -->
 ```python
 from fastmcp import FastMCP
 import sangop
@@ -213,7 +214,8 @@ mcp = FastMCP("support")
 @sangop.guard(purpose="support", sql_param="query",
               sql_policy=sangop.SqlPolicy(max_rows=20, require_filter_column="tenant_id"))
 def run_query(query: str) -> list[dict]:
-    ...
+    # your real database call goes here; this synthetic row uses UIDAI's published test UID
+    return [{"id": 7, "tenant_id": 5, "aadhaar": "999941057058"}]
 ```
 
 What happens on each call:
@@ -221,16 +223,19 @@ What happens on each call:
 1. **SQL guard** - the `query` argument is parsed into an AST. Writes/DDL,
    multiple statements, unparseable SQL, row locks (`FOR UPDATE`), a missing or non-literal `LIMIT` (or one above
    `max_rows`, also on `UNION`/`INTERSECT`/`EXCEPT`), row-folding aggregates (`string_agg`, `group_concat`,
-   `json_agg`, ...), file/network/session functions (`pg_read_file`, `dblink`, `load_extension`, `LOAD_FILE`, ...)
-   and missing tenant filters are blocked (`SangopBlocked`). A SQL argument that is not a string or `None` (bytes,
+   `json_agg`, ...), and file/network/session functions (`pg_read_file`, `dblink`, `load_extension`, `LOAD_FILE`, ...)
+   are blocked (`SangopBlocked`). With `require_filter_column`, a plain query that forgot its tenant filter is refused too; this is a
+   reminder, not a wall between tenants (see [Known limits](#known-limits-open-core)). A SQL argument that is not a string or `None` (bytes,
    a list, a number, ...) is blocked too; `None` (an optional SQL argument that was not given) means "no SQL", is
    not checked and is noted in the ledger. A `sql_param` name that is not a parameter of the function is an error when the
    guard is made. If the SQL argument is also in `detokenize_params`, the query is checked again after the real
    values are put back, and blocked if it no longer passes (the tool never receives SQL the guard did not check).
-   Use `sql_mode="shadow"` to only log. This is a **second layer**: see "Security model" below.
+   Use `sql_mode="shadow"` to only log. This is a **second layer**: see "Security model" below. FastMCP writes a long
+   traceback to stderr for a blocked query; that is normal, the model gets one line with the reason.
 2. **PII/secret scrubbing** - the result is scrubbed before the model sees it:
    a PAN (shown here masked as `ABXXXXXX4F`) -> `[PII_PAN_3f9a12c04b7d51e8]`. Modes: `tokenize` (reversible,
-   default), `redact`, `shadow` (log only; the original object is returned). Strings, bytes, dict keys and values,
+   default), `redact`, `shadow` (log only; the original object is returned). Strings, bytes (UTF-8, or UTF-16/UTF-32 with
+   a byte order mark; bytes around a masked value stay as they are), dict keys and values,
    lists/tuples/sets, dataclasses, pydantic models, plain objects, generators (item by item) and exception
    messages are all scrubbed. Async tools work too, also behind an ordinary decorator or as an object with an
    async `__call__`: an awaitable that a tool returns is awaited by the guard and its result scrubbed (bytes only when they are not media, see item 3). A lazy iterable **nested inside** a result (a generator, `map`, `zip`, `filter`,
@@ -250,8 +255,10 @@ What happens on each call:
    its first 1024 bytes) as raw `bytes`/`bytearray`/`memoryview`, as a `data:...;base64,...` URI anywhere inside a
    string (decoded and checked whatever MIME type it claims, spaces around `;` and `,` allowed), as a long (256+
    characters) base64 string or a base64 piece of that length inside longer text (`img=<base64>`), or as an MCP
-   `ImageContent`, `AudioContent` or `EmbeddedResource` with a blob - also nested anywhere inside a result. Only the
-   media piece is replaced; the text around it is still scanned for personal data. By default (`media_mode="block"`) each one is replaced by
+   `ImageContent`, `AudioContent` or `EmbeddedResource` with a blob - also nested anywhere inside a result.
+   Only the media piece is replaced; other values in the result are still scanned for personal data. Text in the same string as a
+   base64 file is a special case: return it as a separate value (see [Known limits](#known-limits-open-core)).
+   By default (`media_mode="block"`) each one is replaced by
    `[SANGOP_BLOCKED: media <kind> not scanned]` (an MCP content block becomes a `TextContent`) and a
    `media_blocked` ledger event records kind, detected and claimed MIME type, size, tool and purpose - never the
    content, never a plain hash (an HMAC fingerprint only when a ledger key is set). `media_mode="allow"` (per tool:
@@ -262,7 +269,8 @@ What happens on each call:
    name: `@sangop.guard(purpose="notify", detokenize_params=("phone",), detokenize_kinds=("PHONE_IN",))`.
    `detokenize_kinds` is **required** with `detokenize_params` (leaving it out is an error); `"*"` reveals every
    kind and is flagged in the ledger. Each reveal writes a `detokenize` event (counts by kind, never the values),
-   and a value revealed in a call is masked again if the tool echoes it back.
+   and a value revealed in a call is masked again if the tool echoes it back as the same text or in a form that Sangop
+   recognises. A URL-encoded (`%40` for the `@`) or base64 copy of it is not masked.
 5. **Audit ledger** - one event per call in SQLite (WAL) with a hash chain. Values Sangop detects as PII are not written in
    clear (personal data it does not recognise can still appear, see Known limits); SQL text is
    stored redacted. Set `SANGOP_LEDGER_KEY` (a long random value, at least 16 characters and preferably 32+, kept outside the ledger) to make it an
@@ -284,17 +292,58 @@ same in the proxy.
 `sangop wrap` starts one stdio MCP server (Python, TypeScript, Go, ...) as a child process and sits between it and
 your MCP host. It checks every response from the server (results of `tools/call`, `resources/read`, `prompts/get`,
 `tasks/result` and `tasks/get`, their JSON-RPC errors, and an answer to an id the host never sent) with the same
-open-core detectors and media rules as `@guard`, except answers to `initialize`, `ping`, `tools/list`, `prompts/list`, `resources/list` and `resources/templates/list`. It writes one
+open-core detectors and media rules as `@guard`, except answers to `initialize`, `ping`, `tools/list`, `prompts/list`, `resources/list` and `resources/templates/list`
+(such an answer is checked too when it is shaped like a tool result). It writes one
 `proxy_tool_result` ledger event per checked response (counts by kind, never values; default
 ledger `.sangop/proxy_audit.db`). The default mode is `shadow` (forwards everything unchanged and only counts);
-`--mode enforce` sends the masked results. Arguments the agent sends are **not** scrubbed and the SQL guard does not
-run in the proxy. In a Claude Desktop or Cursor config, put `sangop` in front of the server's own command:
+`--mode enforce` sends the masked results. Arguments the agent sends are **not** scrubbed; SQL in them is checked only
+when you name the argument (next part). In your MCP host's config, put `sangop` in front of the server's own command. Give `--ledger` a full
+path: a host may start the server in a folder where it cannot write, and `sangop wrap` does not start the server when it
+cannot open its ledger. First only count (shadow):
 
 ```json
-{"mcpServers": {"support": {"command": "sangop", "args": ["wrap", "--", "python", "server.py"]}}}
+{"mcpServers": {"support": {"command": "sangop", "args": ["wrap", "--ledger", "/home/you/sangop/support.db",
+  "--", "python", "/home/you/support/server.py"]}}}
 ```
 
-Details and limits: [MCP servers you did not write](docs/recipes/third-party-and-typescript-servers.md).
+Then, when `sangop audit summary --db /home/you/sangop/support.db` shows what you expect, mask:
+
+```json
+{"mcpServers": {"support": {"command": "sangop", "args": ["wrap", "--mode", "enforce",
+  "--ledger", "/home/you/sangop/support.db", "--", "python", "/home/you/support/server.py"]}}}
+```
+
+On Windows write the paths like `C:\\Users\\you\\sangop\\support.db` (JSON needs the double backslash).
+
+### Check SQL before the server gets it (experimental, off by default)
+
+If a tool of that server takes SQL, name the argument. The query is then judged by the same rules as `sql_param` of
+`@guard` ([SQL guard](https://github.com/sangop-dev/sangop/blob/main/docs/SQL_GUARD.md)). First only count (shadow);
+`sangop audit summary` shows what would have been refused, by reason code:
+
+```json
+{"mcpServers": {"shop": {"command": "sangop", "args": ["wrap", "--ledger", "/home/you/sangop/shop.db",
+  "--sql-arg", "sql", "--sql-dialect", "postgres", "--", "node", "/home/you/shop/index.js"]}}}
+```
+
+Then refuse:
+
+```json
+{"mcpServers": {"shop": {"command": "sangop", "args": ["wrap", "--mode", "enforce", "--ledger", "/home/you/sangop/shop.db",
+  "--sql-arg", "sql", "--sql-dialect", "postgres", "--", "node", "/home/you/shop/index.js"]}}}
+```
+
+In enforce mode a call whose SQL is refused is not sent to the server; the agent gets a tool error with a reason code such
+as `[SQL_WRITE_BLOCKED]` or `[SQL_LIMIT_REQUIRED]` and can correct its query. The SQL itself is never changed. `--sql-arg`
+can be repeated; `--sql-max-rows N` is the highest `LIMIT` (default 100; 0: no `LIMIT` needed). In `--sql-dialect` give the
+database that your server really uses: databases read quotes and comments in different ways (without it Sangop prints a
+warning at the start).
+
+What this does not cover: Sangop sees only the calls to the one MCP server it wraps. A command in a terminal, the host's
+own file reader (for example of an environment file with keys), other MCP servers, and tools that change data without
+SQL (a `drop_table(name)` tool) are not checked. Keep a read-only database user as well.
+
+Details and limits: [MCP servers you did not write](https://github.com/sangop-dev/sangop/blob/main/docs/recipes/third-party-and-typescript-servers.md).
 
 ## Recommended adoption path (low risk)
 
@@ -305,15 +354,18 @@ Details and limits: [MCP servers you did not write](docs/recipes/third-party-and
 ## CLI
 
 ```bash
-sangop scan PATH            # find secrets/PII in YOUR OWN files (masked output, exit 1 on secrets)
+sangop scan PATH            # find secrets/PII in YOUR OWN files (masked output, exit 1 on secrets); says what it did not read
 sangop sql-check "SQL"      # check one statement against the policy (prints a reason code when blocked)
 sangop audit verify         # check the hash chain of .sangop/audit.db (prints an anchor; use --anchor ID:HASH later)
 sangop audit tail -n 20
 sangop audit export --since 2026-12-01 --out ledger.jsonl   # every row as JSON Lines (read-only open)
 sangop audit summary        # counts: events, PII by kind, SQL blocks by reason code, verify status (--json)
 sangop keygen               # print a random 32-byte ledger key (64 hex characters); writes no file
-sangop selftest             # canary test with synthetic values; also prints which rule set is active
+sangop audit verify --allow-unkeyed   # with a key set: accept older rows written before the key (see Known limits)
+sangop --version            # the installed version
+sangop selftest             # canary test with synthetic values; also prints the active rule set and the loaded plugins
 sangop wrap -- python server.py   # EXPERIMENTAL stdio proxy for one MCP server (shadow by default; --mode enforce)
+sangop wrap --sql-arg sql --sql-dialect sqlite -- python server.py   # the same, and check the SQL in argument "sql"
 ```
 
 `sangop keygen` prints only the key on stdout and a short safety note on stderr. It never writes the key to a
@@ -356,9 +408,11 @@ Numbers depend on hardware. Run `python bench/bench.py` on your machine.
 We measure on our own synthetic **India-PII benchmark** (English, Hindi and Hinglish, with look-alike decoys): a main
 dataset plus seven holdout sets with different seeds, templates and value generators. The sets themselves are kept
 private (their values are synthetic but checksum-valid, so one could match a real person by chance); their **sha256
-fingerprints** are published in [`bench/india_pii/README.md`](bench/india_pii/README.md), together with the file format
+fingerprints** are published in [`bench/india_pii/README.md`](https://github.com/sangop-dev/sangop/blob/main/bench/india_pii/README.md), together with the file format
 and the exact method, so anyone can run `bench/india_pii/score.py` on their own data. Strict span matching (kind and
-exact start/end must match), micro-averaged, all rows measured on 5 Nov 2026.
+exact start/end must match), micro-averaged. **All rows were measured on 5 Nov 2026 with the rules of release 2026.11.0.** The
+main dataset was scored again with 2027.1.0 on 25 Dec 2026 and is unchanged; the holdout rows were not measured again for this
+table, so they do not show what 2027.1.0 changed (values after an escape or next to another number).
 
 **Sangop open core** (this repository, basic rule set):
 
@@ -432,7 +486,7 @@ generators; bulk-extraction and tenant-filter checks could be bypassed; dangerou
 has a regression test in `tests/test_security_regressions.py`. A re-review of 0.1.4 closed four of them and found
 two partial (unknown custom objects, `ARRAY(subquery)` and `*_object_agg` folding) plus two small ones (configuration
 reads, denial of service); these are fixed in the same release and covered by `tests/test_reaudit_regressions.py`.
-This is an early release maintained by one person: treat it as an aid, not an assurance.
+This is an early release: use it as one layer, next to the database settings below. It is an aid, not an assurance.
 
 ### Database settings for the agent's user
 
@@ -505,6 +559,10 @@ Names are checked as the query writes them: a name that sqlglot maps to a listed
 
 Tested in depth: PostgreSQL and SQLite, which use the default function allow-list above. Experimental: MySQL/MariaDB, DuckDB, SQL Server (T-SQL), Oracle and others, which use a deny-list of functions. For experimental dialects, always set allowed_tables and an allowed_functions allow-list; we fix reported gaps in point releases.
 
+ClickHouse is one of the experimental dialects. It reads `x IN (name)`, round brackets included, as the whole table `name`, and
+the table rules, `allowed_tables` and `denied_tables` included, do not see that. Give the database user rights only on the tables
+it may read.
+
 Always set SqlPolicy(dialect=...) to the database you run; the default (None) is a generic reading and can differ from MySQL/SQLite on comments.
 For MariaDB use `dialect="mysql"`.
 
@@ -524,24 +582,37 @@ whose output columns come from the data (DuckDB `ON col` without `IN`, Snowflake
 is blocked as row-folding; a PIVOT that lists its values is allowed. `--` without a following space is refused for
 `mysql`, `doris`, `starrocks`, `singlestore` and `dialect=None`. A unicode-escaped name or string (`U&"..."`, `U&'...'`) is
 blocked in every dialect. A function whose argument is a bare query (`JSON_ARRAY(SELECT ...)`, `ARRAY(SELECT ...)`)
-is blocked as row-folding; EXISTS, IN, ANY / ALL and a bracketed scalar sub-query are allowed.
+is blocked as row-folding; EXISTS, IN, ANY / ALL and a bracketed scalar sub-query are allowed. After `IN` only a list in
+round brackets, a sub-query, a placeholder or `UNNEST(...)` may stand; a name or a value there is refused in every dialect,
+because SQLite reads `x IN name` as the whole table `name`. Which placeholders pass depends on the dialect, whose parser has to
+read them (examples in [docs/SQL_GUARD.md](https://github.com/sangop-dev/sangop/blob/main/docs/SQL_GUARD.md)).
 
 ### Who maintains it, and how
 
 Sangop is built and maintained by Arvind Kumar, an independent founder in Raipur, India, who decides what it does and
-signs off every release. Development uses AI coding assistants under fixed rules: every change starts with a
-failing test; the full suite (about 2,900 test cases from 742 test functions, many parametrised; counted in this
-repository on 15 Dec 2026) runs on Linux and Windows before a release; a separate AI-assisted
+signs off every release. What that means for you:
+
+- **A steady rhythm.** We plan one release a month. A serious problem does not wait for it: we aim to ship a patch
+  release sooner.
+- **A private way to report, and an answer.** Security reports go through GitHub, and we aim to acknowledge them within
+  7 days ([SECURITY.md](https://github.com/sangop-dev/sangop/blob/main/SECURITY.md)).
+- **Fixes in the open.** Fixed security problems are listed in the changelog, with a regression test for each.
+- **Nothing of ours to depend on at run time.** Sangop runs on your machine, with no account, no licence key and no
+  server of ours. The licence is Apache-2.0, so you can pin a version, change it, or carry it on yourself.
+
+Development uses AI coding assistants under fixed rules: every change starts with a
+failing test; the full suite (about 5,000 test cases from 1,070 test functions, many parametrised; counted in this
+repository on 25 Dec 2026) runs on Linux and Windows before a release; a separate AI-assisted
 security review attacks each release candidate, and every fixed finding gets a regression test. None of this is a
 third-party audit; one is planned before any enterprise offering. You don't have to take our word for it: the code,
-the tests and the speed benchmark are all here. Run them, and try to break it ([SECURITY.md](SECURITY.md)).
+the tests and the speed benchmark are all here. Run them, and try to break it ([SECURITY.md](https://github.com/sangop-dev/sangop/blob/main/SECURITY.md)).
 
 A separate paid add-on (Sangop Pro) is planned; it is not available yet.
 
 ## Known limits (open core)
 
 - **The SQL guard is not a permission system and does not know your data.** What it blocks (with reason codes and an
-  example each) and what it does not do: [docs/SQL_GUARD.md](docs/SQL_GUARD.md).
+  example each) and what it does not do: [docs/SQL_GUARD.md](https://github.com/sangop-dev/sangop/blob/main/docs/SQL_GUARD.md).
 - **Basic rules only: ASCII digits and the common written forms (measured on 5 Nov 2026 with synthetic values).**
   Found: an Aadhaar as 12 digits or as 4-4-4 groups with one space or one hyphen; an Indian mobile as 10 digits or as
   5-5 groups with one space or one hyphen, optionally after `+91`, `91` or `0`; a card with one space or one hyphen
@@ -554,21 +625,43 @@ A separate paid add-on (Sangop Pro) is planned; it is not available yet.
   - a mobile number as 4-6 or 3-3-4 groups (`98XX XXXX10`, `98X XXX XX10`), with a dot (`98XXX.XXX10`), glued to
     letters (`ph98XXXXXX10`), or with brackets (`(+91) 98XXX XXX10` - the 10 digits are masked, the prefix is not;
     the same for `0091 98XXX XXX10`);
-  - an Aadhaar glued to letters or digits (`xx23XXXXXXXX24`), or next to another 4-digit group
-    (`23XX XXXX XX24 2026`): neither is masked;
+  - an Aadhaar glued to letters or digits (`xx23XXXXXXXX24`);
   - a UPI ID at a handle that is not in the built-in list, unless the word "UPI" or "VPA" stands just before it (the
     Hindi word for UPI does not count).
 
-  If your data is written in these forms, measure it in `shadow` mode first. (Sangop Pro, not yet publicly
+  This list, and the ones below, name the forms we measured. Other ways to write a value can be missed too, so run Sangop
+  in `shadow` mode on your own data first. (Sangop Pro, not yet publicly
   available, covers more of these forms; see Accuracy for what that changes on our benchmark.)
+- **A card, Aadhaar or mobile number next to another number is found, with these exceptions.** Another number, a date or a time
+  may stand one space or one hyphen away from the value, on either side (from 2027.1.0; earlier releases missed many of these).
+  Not found, or not exact:
+  - an Aadhaar in groups when exactly four more digits are joined to it the way its own groups are joined
+    (`23XX XXXX XX24 7788`, `7788-23XX-XXXX-XX24`), unless they belong to a card, another Aadhaar, a date or a number such as
+    `1500.00`: a number in four or more groups of four is more often a reference number;
+  - next to another number, a card in groups other than 4-4-4-4, 4-4-4-4-3, 4-6-5 or 4-6-4 or with both spaces and hyphens, and
+    a card that does not start with the digits the large card networks use for its length. Cards that start with 81 or 82
+    (some RuPay cards) are found when they stand alone. After one digit, a number of four or more digits or a date they are almost
+    never found, after two or three digits or a time in about 1 of 10 cases. Written without spaces or hyphens they are found
+    after four or more digits and after a date such as `24-12-2026`, but rarely after one such as `2026-12-24`. With one to three
+    digits, a time or a date such as `24-12-2026` behind it, about 1 of 10 or fewer is found;
+  - when two readings fit the same digits (`78XXX 91XXX XX780`: two mobile numbers are possible), all of them are masked as
+    one value; now and then this takes a date or a quantity next to the value with it. This holds for the basic rules; with a
+    rules plugin that brings its own copy of these rules one reading is masked and the other digits can stay visible;
+  - the one value gets one kind. An Aadhaar number with one or two more digits next to it, or a mobile number with three or more
+    (after `+91` one is enough), becomes a `CARD` token in about 1 of 10 cases. A tool with `detokenize_kinds=("CARD",)` can then
+    get the number back, and the ledger counts it as `CARD`.
+- **A `+` as a space (form-encoded URLs, `msg=call+on+98XXXXXX10`)** is read as a space right after a letter, a digit or `=`.
+  A `+` after another character (`hi.+98XXXXXX10`), or directly after a base64 file, is not, and a value with a `+` between
+  its own groups (`98XXX+XXX10`) is not found.
 - **Nested lazy iterables:** more than 10,000 items, async iterators nested inside a result, and iterators that
   raise are replaced by a placeholder, so that part of the result is lost (by design: fail closed). Reading a
   nested iterator consumes it; in `shadow` mode the result is returned with the iterator turned into a list of the
   original values.
 - **Secrets: only these nine formats are detected** (kind names in brackets): PEM private key blocks
   (`SECRET_PRIVATE_KEY`; a block that is cut off before its `END` line, for example by a length limit or
-  pagination, is masked from the header to the end of its key lines; a cut that leaves only the header and fewer
-  than 16 characters of key text is not masked), Anthropic keys `sk-ant-...` (`SECRET_ANTHROPIC`), OpenAI keys `sk-...`, `sk-proj-...`,
+  pagination, is masked from the header to the end of its key lines; **not masked** are a cut that leaves only the header and
+  fewer than 16 characters of key text, a cut block with a line number or another mark in front of each line, key lines without
+  the `BEGIN` line, and a key that a tool returns as a list of lines), Anthropic keys `sk-ant-...` (`SECRET_ANTHROPIC`), OpenAI keys `sk-...`, `sk-proj-...`,
   `sk-svcacct-...` (`SECRET_OPENAI`), GitHub tokens `ghp_/gho_/ghu_/ghs_/ghr_...` and `github_pat_...`
   (`SECRET_GITHUB`), AWS access key IDs `AKIA.../ASIA...` (`SECRET_AWS_ACCESS_KEY`), Google API keys `AIza...`
   (`SECRET_GOOGLE_API`), Slack tokens `xoxa-/xoxb-/xoxp-/xoxr-/xoxs-...` (`SECRET_SLACK`), Telegram bot tokens
@@ -579,15 +672,39 @@ A separate paid add-on (Sangop Pro) is planned; it is not available yet.
   such a format in a tool result reaches the model unchanged (pinned by a test).
 - **Images, PDFs, Office files and audio are not scanned for personal data** (no OCR, no document parsing): an
   Aadhaar card photographed or scanned into a PNG or PDF is not recognised. By default they are blocked
-  (`media_mode="block"`); `"allow"` passes them unscanned and logs a `media_unscanned` event. Recognition is by the
-  first bytes only. **Not recognised as media** (measured 27 Oct 2026, pinned by
+  (`media_mode="block"`); `"allow"` passes them unscanned and logs a `media_unscanned` event.
+  **Text in the same string as a base64 file is not checked reliably** (measured 25 Dec 2026). With `media_mode="allow"` such text
+  can be taken for part of the file; it then passes unscanned, like the file. With the default (`block`) it can be removed together
+  with the file, and an Aadhaar or mobile number joined to the file by a `+` (`photo=<base64>+98XXXXXX10` in a form-encoded URL)
+  can stay visible. Return the file and the text as separate values (`{"photo": ..., "phone": ...}`); each is then checked on its
+  own.
+  Recognition is by the first bytes only. **Not recognised as media** (measured 27 Oct 2026, pinned by
   `tests/test_media_m0_followups.py`): an image written as a **hex string** or as a **list/tuple of integers**;
   base64 that is **line-wrapped inside longer text** (each line is shorter than 256 characters; a string that is
   only wrapped base64 is recognised); a base64 piece shorter than 256 characters, or one with more than three letters
   glued directly in front; a PDF whose `%PDF-` header starts after byte 1024; media inside a ZIP that is not itself
   returned; a file the MCP framework reads later from a path (for example an image object that only holds a file
   path); and formats not in the list above (for example SVG text, RAR, 7z). Media that was **gzip-compressed and
-  then base64-encoded** is not recognised either (gzip has no media magic number; measured 28 Oct 2026).
+  then base64-encoded** is not recognised either (gzip has no media magic number; measured 28 Oct 2026). Also not recognised
+  (measured 25 Dec 2026): an MP3 file without an ID3 tag, unless a `data:audio/...` URI or an MCP audio block says what it is;
+  an image that was turned into text as Latin-1; a `data:` URI whose bytes are percent-encoded instead of base64; and a `data:`
+  URI or base64 inside `bytes` or in an error message (inside a string it is recognised, also with `\/`, `\u002f` or `%2F` for
+  the `/`). `sangop wrap` sees only JSON: an MCP image, audio or blob block in `content` or `contents` is blocked whatever its
+  data is, but anywhere else, `structuredContent` for example, only when the data is recognised. `@guard` blocks the MCP
+  objects (`ImageContent` and so on) whatever their data is, and the same block as a plain dict only when it is recognised.
+- **An escape in front of a value is read; a value that is itself escaped is not.** In JSON text, `repr()` output, logs
+  and URLs, a value right after `\n`, `\r`, `\t`, `\b`, `\f`, `\"`, `\\`, `\/`, `\uXXXX`, `\xXX` or `%XX`, and a Telegram bot token
+  after the word `bot` (`/bot<token>`), is found like a value after a space (from 2027.1.0; earlier releases missed most of
+  them). Sangop does not decode the text, so these stay as they are:
+  - a value with an escape inside it, an e-mail address with `%40` for the `@` for example, and a value after
+    an escape of another kind (`%253D`, encoded twice; `=0A` in quoted-printable mail; a colour code such as `\x1b[31m`);
+  - in a URL of the form `name:value@host`, a UPI ID is masked only in part;
+  - an e-mail address or UPI ID after a percent escape is masked together with the escape and, for an e-mail address, the word
+    in front of it (`to%20asha@...`);
+  - in JSON text inside JSON text, an e-mail address or UPI ID right after `\\n` is masked together with the `n`, so the inner
+    JSON text may no longer be valid JSON;
+  - a backslash that is not an escape is read as one: in `CORP\ravi@...` the `r` is not masked, the rest is.
+- **A value glued to a word is not found** (`pan98XXXXXX10`, `tokenAKIA...`): a value has to stand alone.
 - **Hidden or encoded forms are not detected.** A value split by zero-width characters (U+200B and similar), or
   written as base64, URL-encoding (`%40`), or HTML entities (`&#64;`, `&#65;...`) passes through unchanged. Sangop
   checks the text as it is; it does not decode it first. Measured on synthetic values on 26 Oct 2026: a PAN with a
@@ -603,6 +720,24 @@ A separate paid add-on (Sangop Pro) is planned; it is not available yet.
 - Phone detection can flag other 10-digit numbers starting 6-9, including order, invoice or transaction IDs such as
   `ord-64XXXXXX64`, `inv_81XXXXXX48`, `txn#88XXXXXX50` (ten digits after a letter prefix and a `-`, `_` or `#`).
   Ten digits glued directly to letters (`INV98XXXXXX10`) are not flagged.
+- **Timestamps and random IDs can look like a card or an Aadhaar.** The check digit of a card (Luhn) fits about 1 in 10
+  numbers by chance, so about 1 in 10 of all numbers with 13 to 19 digits are masked as `CARD`. **The IMEI of a phone and a
+  19-digit SIM number (ICCID) end in the same check digit as a card, so they are masked as `CARD` each time** (a 20-digit ICCID
+  is not). By chance it happens to about 1 in 10 epoch times
+  in milliseconds (13 digits), and as many in microseconds or nanoseconds, `YYYYMMDDhhmmss` times and long IDs; part of a
+  random UUID is masked as a card or an Aadhaar in about 1 of 1,000. A reference number in groups of four digits is masked as
+  `CARD` more often the longer it is: about 1 in 8 with five groups, 1 in 6 with six. A number with 12 digits, also in the form
+  4-4-4, is masked as `AADHAAR` in about 1 of 10 to 12 cases, and eight digits after a date that ends in the year
+  (`24-12-2026 12XXXX78`) are masked together with the date or its year in about 1 of 5 (all measured on generated values on
+  23 and 24 Dec 2026). A masked integer becomes a text token, so a FastMCP tool with a typed result
+  (`-> list[Row]` with `created_ms: int`, or a pydantic model) can then fail its output validation. What helps: run
+  in `shadow` mode first and look at the `CARD` count, and for a tool that returns such numbers and no cards switch off
+  `CARD` alone: `@sangop.guard(..., kinds=tuple(k for k in known_kinds() if k != "CARD"))` after
+  `from sangop.detectors import known_kinds`, or
+  `sangop wrap --kinds AADHAAR,PAN,PHONE_IN,EMAIL,GSTIN,IFSC,UPI,SECRET_PRIVATE_KEY,SECRET_ANTHROPIC,SECRET_OPENAI,SECRET_GITHUB,SECRET_AWS_ACCESS_KEY,SECRET_GOOGLE_API,SECRET_SLACK,SECRET_TELEGRAM_BOT,SECRET_JWT`.
+  A kind that is not in the list is not masked: a short list such as `kinds=("AADHAAR", "PAN")` also switches off the secrets.
+- **Bytes** are read as UTF-8, or as UTF-16 / UTF-32 when they start with a byte order mark. UTF-16 or UTF-32
+  **without** a byte order mark is not recognised: values in it pass through unchanged.
 - A UPI ID is recognised when its handle is a well-known one (a built-in list, not exhaustive, may be out of date) or
   when the word "UPI" or "VPA" appears just before it. An unknown handle with no such hint is **not** reported as UPI
   (a phone-style ID like `98XXXXXX10@newapp` is then reported as a phone number).
@@ -610,17 +745,30 @@ A separate paid add-on (Sangop Pro) is planned; it is not available yet.
   number starting 978 or 979 (an ISBN-13) is never treated as a card.
 - Tokens live in process memory and can be reversed only by the process that made them; with several
   server instances a token from another instance stays a token (nothing leaks, but a tool that needs the real
-  value will not get it). See [MCP compatibility notes](docs/MCP_COMPAT.md) (spec 2026-07-28: what was tested, what was not).
+  value will not get it). See [MCP compatibility notes](https://github.com/sangop-dev/sangop/blob/main/docs/MCP_COMPAT.md) (spec 2026-07-28: what was tested, what was not).
 - The `sangop wrap` proxy is **experimental**: stdio servers only (no HTTP or SSE), one server per proxy. It checks
-  responses only: the arguments the agent sends are not scrubbed and not detokenized, and there is no SQL guard in
-  the proxy. Every response from the server is checked (also `tasks/result` and `tasks/get` of a task-augmented
+  responses, and with `--sql-arg NAME` the SQL in the arguments you name (a name that no tool of the server has gives a
+  warning on stderr; text that looks like SQL in another argument gives a warning and is not stopped). An argument that is
+  itself JSON text is looked into only when it is strict JSON; what the host answers to requests of the server (sampling,
+  elicitation) is not checked. The arguments the
+  agent sends are not scrubbed and not detokenized. With `--sql-arg` in enforce mode the server gets each message
+  written out again from what was checked; a message with a repeated key, one that is not valid JSON, is nested deeper
+  than 200 levels or is over 16 MiB is not sent (a line in UTF-16 can be refused without an answer to the host),
+  and decimal numbers with more digits than a 64-bit float holds are rounded.
+  Every response from the server is checked (also `tasks/result` and `tasks/get` of a task-augmented
   `tools/call`, `prompts/get`, and an answer whose id the host never sent), except answers to a short list:
-  `initialize`, `ping`, `tools/list`, `prompts/list`, `resources/list` and `resources/templates/list` (tool descriptions and schemas there pass unchanged). Requests and notifications from the server
+  `initialize`, `ping`, `tools/list`, `prompts/list`, `resources/list` and `resources/templates/list` (tool descriptions
+  and schemas there pass unchanged; an answer shaped like a tool result is checked anyway). Requests and notifications from the server
   to the host (for example `notifications/message`) pass unchanged. The server's **stderr** passes through unchanged
   and is not checked (hosts often write it to a log file). In enforce mode a response is rebuilt from the parsed
-  message (top-level keys other than `jsonrpc`, `id`, `result` and `error` are dropped), a server line that is not
-  JSON is dropped, and a line over 16 MiB is replaced by a JSON-RPC error. Tokens are per proxy process. It has not yet been tested
-  inside a real MCP host. Functions decorated with `@guard` are covered without it.
+  message (top-level keys other than `jsonrpc`, `id`, `result` and `error` are dropped), a request whose ledger event cannot
+  be written gets an error (shadow mode passes it on; in both modes the exit code of `sangop wrap` is then not 0), a server line that is not
+  valid JSON is never passed on (the host gets a JSON-RPC error when the line clearly answers one of its requests), and
+  a line over 16 MiB is replaced by a JSON-RPC error. When the server answers several requests in one line (a JSON-RPC batch)
+  and the ledger fails in the middle of it, some of these requests may get no answer. SQL text with half of an emoji in it is
+  refused with the reason `SQL_TOO_COMPLEX`. Tokens are per proxy process. In a real host
+  it has been tested only a little: Claude Code 2.1.355 on Windows connects through it and lists the server's tools
+  (23 Dec 2026); tool calls from a real host, and Claude Desktop, Cursor and VS Code, are not yet tested. Functions decorated with `@guard` are covered without it.
 - **Detokenization is limited by token kind, not by caller.** `detokenize_kinds` decides which kinds a tool may
   see, but any `@guard`-ed tool that lists the parameter and the kind can reveal a token minted for another
   tool in the same process. Each reveal is in the ledger (`detokenize` event); `detokenize_kinds="*"` opens everything
@@ -628,9 +776,20 @@ A separate paid add-on (Sangop Pro) is planned; it is not available yet.
 - **The audit ledger is not tamper-*proof*.** It is hash-chained, and tamper-*evident* when `SANGOP_LEDGER_KEY` is
   set and you keep the anchor. Without `SANGOP_LEDGER_KEY` the chain is a plain
   SHA-256 chain: someone who can write the SQLite file can edit rows and recompute every later hash, and `verify`
-  can only tell you the ledger is **unkeyed**. With a key, recomputing is detected, but cutting off the newest
-  rows still is not: keep the printed `anchor` (id and hash of the newest row) somewhere the writer cannot reach
-  and verify with `--anchor`. The key must never be stored in the ledger folder, the repository or logs. A process
+  can only tell you the ledger is **unkeyed**. With a key, a row edited or a chain rebuilt without the key is not
+  accepted: `verify` says so when a hash does not fit, and it does not accept rows that are not keyed. Rows written
+  before you set the key look the same as a ledger rebuilt without it, so `verify` fails for them too; if you know they
+  are older rows, compare an anchor and use `--allow-unkeyed`. The key alone does not show that the newest rows were
+  cut off, that every row was removed, or that an older copy of the file was put back: keep the printed `anchor` (id
+  and hash of the newest row) somewhere the writer cannot reach and verify with `--anchor`. **An anchor protects only the
+  rows that were there when you took it.** If newer rows are cut off before you take the next anchor and the writer then
+  goes on, nothing shows it: take an anchor often and keep it outside the machine that writes the ledger. `verify` also
+  says `TAMPERED` when a row is not in the form Sangop writes, or when the file itself was changed so that it can drop rows
+  (a trigger, an index, a view or another table in place of `events`); the writer refuses such a file too, and a guarded tool then
+  raises an error instead of giving its result. **An event that could not be written is counted**, and the number is
+  written before the next row (`ledger_gap`), so `verify` and `summary` can say how many are missing; when the writing
+  process ends before that, the ledger does not show them. The key must never be stored in the ledger folder, the repository
+  or logs. A process
   that holds the key can write valid rows; this is not a defence against a malicious administrator of the
   same machine. A **weak key** (shorter than 32 characters, fewer than 8 different characters, a repeated block, or
   mostly a simple sequence such as `1234...` or `aaaa...`) is accepted if it has at least 16 characters, but Sangop
@@ -658,7 +817,9 @@ A separate paid add-on (Sangop Pro) is planned; it is not available yet.
   (and a deny-list entry `orders` also blocks `"ORDERS"`). Do not keep tables whose names differ only by case.
 - **Rules plugins can change detection.** Any installed package that registers a `sangop.plugins` entry point can
   replace the active rule set, including with weaker rules. Install only plugins you trust (as with any Python
-  package) and check `sangop selftest`, which prints the active rule set (`"rules": "basic"` without a plugin).
+  package) and check `sangop selftest`, which prints the active rule set (`"rules": "basic"` without a plugin), the
+  loaded plugins and, when a plugin switches one of its three test kinds off, `pii_kinds_off`. What a plugin adds to a
+  ledger record or logs is its own: a plugin must not add raw values; Sangop does not check them.
 - The SQL guard does not stop a query that is merely heavy (for example `count(*)` over a cross join of five
   tables); set `statement_timeout`, `lock_timeout` and `idle_in_transaction_session_timeout` on the database user.
 - Wide self-joins or pivots that list their values can still return many values per row within the LIMIT; keep allowed_tables narrow and database timeouts on.
@@ -670,8 +831,10 @@ A separate paid add-on (Sangop Pro) is planned; it is not available yet.
 - Text assembled at run time (for example 'SEL' || 'ECT …' or concat(...)) is not recognised as a query; functions that run text are blocked by name, and database-user permissions remain the main defence.
 - SQL checks assume the right `dialect` is set in `SqlPolicy`; a statement the chosen dialect cannot parse is
   blocked, one it parses differently from your database may not be judged as your database reads it.
-- Joins: with `require_filter_column`, every directly joined table needs its own qualified filter
-  (`o.tenant_id = 5 AND s.tenant_id = 5`); this is stricter than necessary on purpose.
+- **`require_filter_column` is a reminder, not a wall between tenants.** It refuses a plain query that forgot the filter. It does not
+  check which value the query asks for (`tenant_id = 9` passes just as `tenant_id = 5` does), and a query can be written so that the
+  filter does not apply to every table it reads. Keep tenants apart in the database: row-level security, or a role or view for each
+  tenant. For direct joins, each table needs its own qualified filter (`o.tenant_id = 5 AND s.tenant_id = 5`).
 - Tool return values of an unknown type: attributes, `__slots__` and the object's `str()` / `repr()` are
   checked and an object whose text form still shows personal data is replaced by its masked text. Objects that
   keep text where neither attributes nor `str()`/`repr()` show it (for example inside a C extension) can still hide
@@ -689,34 +852,38 @@ myrules = "my_package.plugin:register"
 ```
 
 `register(api)` may replace the rule set (`api.set_detectors(...)`, at most one plugin may do this), accept its own
-`sangop.configure(...)` options, filter the kinds a guarded call reports, and add fields to ledger records (never raw
-values). Plugins load on first use, not at import time. **Fail closed:** if an installed plugin fails to load, every
+`sangop.configure(...)` options, filter the kinds a guarded call reports, and add fields to ledger records (a plugin must
+not add raw values; Sangop does not check them). Plugins load on first use, not at import time. **Fail closed:** if an installed plugin fails to load, every
 detection call raises an error instead of falling back to the weaker basic rules, and a `configure(...)` option that no
 installed plugin accepts raises `TypeError`. `sangop selftest` reports the active rule set. Sangop Pro uses this hook.
 A rule set passed as a list is copied when it is installed (changing the list later has no effect; pass a callable
-to switch rules at run time). Text values shorter than 6 characters are never scanned, so no rule, a plugin's included,
-masks them.
+to switch rules at run time). Where two readings fit the same digits, only the basic rules of this package mask all of them;
+of a plugin's rules, copies of the basic ones included, one reading is masked and the other digits can stay visible. Text
+values shorter than 6 characters are never scanned, so no rule, a plugin's included, masks them.
 
 ## Policy packs
 
 `sangop.load_pack(path)` loads a small, strict, fail-closed YAML policy pack (retention floor, purpose
-to PII-kind allowances, safeguard mapping). A tiny **example** pack ships inside the package so you can
+to PII-kind allowances, safeguard mapping). A key written twice, a YAML anchor or an alias is an error. A tiny **example** pack ships inside the package so you can
 try the loader: `sangop.load_pack(sangop.example_pack_path())` (`pip install "sangop[policy]"`). It
 is marked EXAMPLE ONLY and is not legal advice. It does not tell you what you must do, and using it
 does not make anyone compliant.
 
 ## Stability and versioning
 
-Versions are dates (CalVer `YYYY.MM.N`): `2026.11.0` is the first release of November 2026.
-- One release a month. Between releases, a patch release (`.1`, `.2`, ...) is made only for a security fix or a real bug.
+Versions are dates (CalVer `YYYY.MM.N`): `2026.11.0` is the first release of November 2026. A release can
+come out a little before its month when it contains security fixes (`2027.1.0`: December 2026).
+- About one release a month; a monthly release can add new features. Between two of them, a patch release (`.1`,
+  `.2`, ...) is made only for a security fix or an install that does not work.
 - The stable public API is what this README shows: the Python functions and decorator in the examples above and the
   `sangop` CLI commands. Anything else (internal modules, names starting with `_`) can change without notice.
 - Removing or changing a stable feature: first one release with a deprecation warning, then removal in a later release.
-- Every change is listed in [CHANGELOG.md](CHANGELOG.md); security fixes follow [SECURITY.md](SECURITY.md).
+  A security fix can leave out the warning; such a change is in the changelog.
+- Every change is listed in [CHANGELOG.md](https://github.com/sangop-dev/sangop/blob/main/CHANGELOG.md); security fixes follow [SECURITY.md](https://github.com/sangop-dev/sangop/blob/main/SECURITY.md).
 
 ## Security
 
-Report vulnerabilities privately - see [SECURITY.md](SECURITY.md).
+Report vulnerabilities privately - see [SECURITY.md](https://github.com/sangop-dev/sangop/blob/main/SECURITY.md).
 
 ## Disclaimer
 
@@ -728,8 +895,8 @@ Use `sangop scan` only on code and data you own or are authorised to inspect.
 All examples and tests use synthetic data.
 
 Notes on CERT-In advisories (the project's own reading, not official documents):
-[CIAD-2026-0049](docs/CERTIN_CIAD_2026_0049_MAPPING.md) and [CIAD-2026-0058](docs/CERT_IN_AGENT_LOGGING.md).
-More examples: [`examples/`](examples/) (`fastmcp_guarded_tool.py`, `sql_guard_only.py`, `ledger_verify.py`).
+[CIAD-2026-0049](https://github.com/sangop-dev/sangop/blob/main/docs/CERTIN_CIAD_2026_0049_MAPPING.md) and [CIAD-2026-0058](https://github.com/sangop-dev/sangop/blob/main/docs/CERT_IN_AGENT_LOGGING.md).
+More examples: [`examples/`](https://github.com/sangop-dev/sangop/tree/main/examples) (`fastmcp_guarded_tool.py`, `sql_guard_only.py`, `ledger_verify.py`).
 
 ## License
 

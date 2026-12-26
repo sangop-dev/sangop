@@ -3,6 +3,7 @@
 All values are synthetic. Check digits are computed at runtime so no real number appears here.
 """
 import pytest
+import synthetic
 
 from sangop.detectors import UPI_HANDLES, find_all, luhn_valid, verhoeff_check_digit, verhoeff_valid
 
@@ -14,17 +15,13 @@ def kinds(text):
     return [f.kind for f in find_all(text)]
 
 
-def aadhaar12(prefix="23456789012"):
-    return prefix + verhoeff_check_digit(prefix)
+def aadhaar12():
+    return synthetic.aadhaar()
 
 
 def mobile_with_verhoeff_12():
     """A '91'+mobile 12-digit string that also passes Verhoeff (the ambiguous case)."""
-    for n in range(9876543210, 9876543210 + 500):
-        s = "91" + str(n)
-        if verhoeff_valid(s):
-            return str(n)
-    raise AssertionError("not found")
+    return synthetic.first(synthetic.mobile, lambda number: verhoeff_valid("91" + number))
 
 
 def card_with_verhoeff_first12():
@@ -53,8 +50,8 @@ def test_other_script_digits_still_obey_the_rules():
 # 2) + 6) UPI at the end of a sentence -------------------------------------
 @pytest.mark.parametrize("end", [".", "!", "?", ",", ";", ")"])
 def test_upi_before_sentence_punctuation(end):
-    assert kinds(f"pay to asha.test@oksbi{end}") == ["UPI"]
-    assert kinds(f"pay to 9876543210@ybl{end}") == ["UPI"]          # phone-style local part: UPI, not PHONE
+    assert kinds(f"pay to {synthetic.upi(handle='oksbi')}{end}") == ["UPI"]
+    assert kinds(f"pay to {synthetic.mobile()}@ybl{end}") == ["UPI"]          # phone-style local part: UPI, not PHONE
 
 
 def test_upi_not_confused_with_email_domains():
@@ -71,14 +68,15 @@ def test_hostnames_and_package_tags_are_not_upi(text):
 
 def test_known_psp_handles_are_upi_case_insensitive():
     assert {"ybl", "oksbi", "okaxis", "paytm", "ibl", "axl"} <= UPI_HANDLES
-    assert kinds("pay asha.test@YBL") == ["UPI"]
+    assert kinds("pay " + synthetic.upi(handle="YBL")) == ["UPI"]
 
 
 def test_unknown_handle_needs_a_upi_or_vpa_hint_nearby():
-    assert "UPI" not in kinds("note: shop77@zenpay")
-    assert kinds("UPI: shop77@zenpay") == ["UPI"]
-    assert kinds("my VPA is shop77@zenpay") == ["UPI"]
-    assert kinds("मेरी UPI आईडी shop77@zenpay है") == ["UPI"]
+    shop = synthetic.upi(handle="zenpay")
+    assert "UPI" not in kinds(f"note: {shop}")
+    assert kinds(f"UPI: {shop}") == ["UPI"]
+    assert kinds(f"my VPA is {shop}") == ["UPI"]
+    assert kinds(f"मेरी UPI आईडी {shop} है") == ["UPI"]
 
 
 # 4) grouped 16-digit card beats an Aadhaar-shaped prefix --------------------

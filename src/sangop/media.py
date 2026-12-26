@@ -26,7 +26,8 @@ import base64
 import binascii
 import re
 import struct
-from typing import Any, Optional, Tuple
+from bisect import bisect_left
+from typing import Any, Callable, Iterator, Optional, Tuple
 
 MIN_B64_CHARS = 256           # shorter base64 strings (JWT parts, ids, tokens) are never treated as media
 _PREFIX_CHARS = 2048          # base64 characters decoded to look for a magic number (1536 bytes; covers the PDF window)
@@ -176,10 +177,78 @@ def b64_decode_full(s: str) -> bytes:
 # ---- data: URIs ---------------------------------------------------------------------------------------------------
 
 # M0-2/M0-4: any MIME type (or none), optional parameters, spaces allowed around ";" and ",".
-DATA_URI_RE = re.compile(
-    r"data:(?P<mime>[A-Za-z0-9.+\-]+/[A-Za-z0-9.+\-]+)?"
-    r"(?P<params>(?:\s*;\s*[A-Za-z0-9.+\-]+=[^;,\s]+)*)\s*;\s*base64\s*,\s*(?P<b64>[^\s\"'<>()\[\]{},;]*)",
-    re.IGNORECASE)
+# In three parts, because one pattern for all of it reads "data:;a=data:;a=..." again from every "data:" (quadratic).
+_URI_START = re.compile(r"data:(?P<mime>[A-Za-z0-9.+\-]+/[A-Za-z0-9.+\-]+)?", re.IGNORECASE)
+_URI_PARAM = re.compile(r"\s*;\s*[A-Za-z0-9.+\-]+=[^;,\s]+", re.IGNORECASE)
+_URI_DATA = re.compile(r"\s*;\s*base64\s*,\s*(?P<b64>[^\s\"'<>()\[\]{},;]*)", re.IGNORECASE)
+
+
+class DataUri:
+    """One ``data:...;base64,`` URI in a text: the parts of ``re.Match`` that are used."""
+    __slots__ = ("_span", "_groups")
+
+    def __init__(self, start: int, end: int, mime: Optional[str], b64: str) -> None:
+        self._span, self._groups = (start, end), {"mime": mime, "b64": b64}
+
+    def start(self) -> int:
+        return self._span[0]
+
+    def end(self) -> int:
+        return self._span[1]
+
+    def group(self, name: str) -> Any:
+        return self._groups[name]
+
+
+def data_uris(text: str) -> Iterator[DataUri]:
+    """Every ``data:`` URI with ``;base64,``, from left to right, in linear time. The places from which no ``;base64,`` was
+    reached are remembered: a "data:" inside the value of a parameter goes on from the same place, to the same result."""
+    dead: set = set()
+    at = 0
+    while True:
+        head = _URI_START.search(text, at)
+        if head is None:
+            return
+        here, passed = head.end(), []
+        data = None
+        while here not in dead:
+            passed.append(here)
+            param = _URI_PARAM.match(text, here)
+            if param is None:
+                data = _URI_DATA.match(text, here)
+                break
+            here = param.end()
+        if data is None:
+            dead.update(passed)
+            at = head.start() + 5                    # after this "data:"
+        else:
+            yield DataUri(head.start(), data.end(), head.group("mime"), data.group("b64"))
+            at = data.end()
+
+
+# "/", "+" and "=" as an escape: "\/" (json_encode in PHP writes every "/" so; "\\\/" in JSON text inside JSON text), "\u002f"
+# and, in a URL, "%2F". At most 16 backslashes, and only from the first one of a run, so that a long run is read once.
+_WRITTEN_AS_ESCAPE = re.compile(r"(?<!\\)\\{1,16}(?:/|u00(?:2[FfBb]|3[Dd]))|%(?:2[FfBb]|3[Dd])")
+_ESCAPED_AS = {"f": "/", "b": "+", "d": "=", "/": "/"}
+
+
+def escaped_view(text: str) -> Tuple[str, Callable[[int], int]]:
+    """``(view, place)``: ``text`` with those escapes read, only to look for media in it, and the place in ``text`` of a
+    place in the view."""
+    parts, at, extra = [], [], [0]                   # where an escape stands in the view; characters left out up to there
+    last = length = 0
+    for m in _WRITTEN_AS_ESCAPE.finditer(text):
+        start, end = m.span()
+        parts += [text[last:start], _ESCAPED_AS[text[end - 1].lower()]]
+        length += start - last
+        at.append(length)
+        extra.append(extra[-1] + end - start - 1)
+        length += 1
+        last = end
+    if not at:
+        return text, lambda i: i
+    parts.append(text[last:])
+    return "".join(parts), lambda i: i + extra[bisect_left(at, i)]
 
 
 def is_media_mime(mime: Optional[str]) -> bool:
@@ -231,6 +300,16 @@ def b64_run_media(run: str) -> Optional[Tuple[int, str, str]]:
             return 0, "pdf", "application/pdf"
     except (binascii.Error, ValueError):
         pass
+    return None
+
+
+def b64_after_escape(text: str, start: int, end: int) -> Optional[Tuple[int, str, str]]:
+    """``(place, kind, mime)`` of the first media file that begins inside ``text[start:end]``, one piece of the escaped view
+    that does not begin like one: the view joins the path in "\\/img\\/<base64>" to the base64, in ``text`` they are apart."""
+    for m in B64_RUN_RE.finditer(text, start, end):
+        hit = b64_run_media(m.group(0))
+        if hit is not None:
+            return m.start() + hit[0], hit[1], hit[2]
     return None
 
 

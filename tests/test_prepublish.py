@@ -260,7 +260,7 @@ def test_extra_files_are_checked_for_claims(tmp_path):
     assert status(pc.run_checks(root, markers=[], extra_claim_files=[pro]), "risky legal claims") == "PASS"
 
 
-# ---- the install line (Builder 19): `pip install sangop` on top; a pre-release note that must go on release day ----
+# ---- the install line: `pip install sangop` on top; a pre-release note that must go on release day ----
 
 NOTE = "<!-- pre-release-note -->"
 

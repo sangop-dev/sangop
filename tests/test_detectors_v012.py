@@ -3,6 +3,7 @@
 Sangop 0.1.3 changed two of the 0.1.2 behaviours on purpose; those tests are updated below and the
 new behaviour is tested in test_detectors_v013.py."""
 import pytest
+import synthetic
 
 from sangop.detectors import find_all, luhn_valid, verhoeff_check_digit, verhoeff_valid
 
@@ -11,8 +12,8 @@ def kinds(text):
     return [f.kind for f in find_all(text)]
 
 
-def aadhaar12(prefix="23456789012"):
-    return prefix + verhoeff_check_digit(prefix)
+def aadhaar12():
+    return synthetic.aadhaar()
 
 
 def ref16_verhoeff_prefix_luhn_fail():
@@ -31,11 +32,8 @@ def isbn13(body9="123456789"):
     return d12 + chk
 
 
-def luhn_run(n=16, body="999877665544332"):
-    body = body[: n - 1]
-    for c in "0123456789":
-        if luhn_valid(body + c):
-            return body + c
+def luhn_run(n=16):
+    return synthetic.card(size=n, start="9998")
 
 
 # 1) a 4-4-4-4 reference number is not an Aadhaar --------------------------------------------------
@@ -46,7 +44,7 @@ def test_aadhaar_followed_by_text_or_punctuation_is_still_found():
     g = f"{a[:4]} {a[4:8]} {a[8:]}"
     assert kinds(f"Aadhaar {g}.") == ["AADHAAR"]
     assert kinds(f"Aadhaar {g}, pincode 560001") == ["AADHAAR"]
-    assert kinds(f"Aadhaar {g} and mobile 98765 43210") == ["AADHAAR", "PHONE_IN"]
+    assert kinds(f"Aadhaar {g} and mobile {synthetic.cut(synthetic.mobile(), (5, 5))}") == ["AADHAAR", "PHONE_IN"]
 
 
 # 2) ISBN-13 is not a card ---------------------------------------------------------------------------

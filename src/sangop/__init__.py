@@ -1,5 +1,5 @@
-"""Sangop - deterministic PII/secret scrubbing, SQL guarding and
-tamper-evident audit logging for AI agent tools (MCP / FastMCP).
+"""Sangop - deterministic PII/secret scrubbing, SQL guarding and hash-chained audit logging
+(tamper-evident with a key and anchor) for AI agent tools (MCP / FastMCP).
 
 Runs locally, in-process; designed to make no network connections and send no telemetry
 (checked by tests/test_no_network.py).
@@ -13,7 +13,7 @@ from .policy import PolicyError, PolicyPack, example_pack_path, load_pack
 from .sqlguard import SqlPolicy, SqlVerdict, check_sql
 from .tokenizer import Vault, detokenize_obj, detokenize_text, scrub_obj, scrub_text
 
-__version__ = "2026.12.1"
+__version__ = "2027.1.0"
 
 __all__ = [
     "AuditLedger", "Finding", "PolicyError", "PolicyPack", "SangopBlocked", "SangopToolError", "SqlPolicy", "SqlVerdict", "Vault",

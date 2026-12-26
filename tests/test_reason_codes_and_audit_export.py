@@ -52,6 +52,7 @@ BLOCK_CASES = [
     ("SELECT lower(x) FROM t LIMIT 1", SqlPolicy(allowed_functions=F({"count"})), "SQL_FUNCTION_NOT_ALLOWED"),
     ("WITH RECURSIVE r(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM r) SELECT n FROM r LIMIT 5",
      SqlPolicy(dialect="postgres"), "SQL_RECURSIVE"),
+    ("SELECT id FROM orders WHERE id IN recent LIMIT 1", SqlPolicy(), "SQL_IN_TABLE"),
     ("SELECT * FROM 'data/x.csv' LIMIT 1", SqlPolicy(dialect="duckdb"), "SQL_FILE_PATH_TABLE"),
     ("SELECT * FROM secrets LIMIT 1", SqlPolicy(denied_tables=F({"secrets"})), "SQL_DENIED_TABLE"),
     ("SELECT * FROM users LIMIT 1", SqlPolicy(allowed_tables=F({"orders"})), "SQL_TABLE_NOT_ALLOWED"),

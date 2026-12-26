@@ -1,4 +1,4 @@
-"""Shield 14 Dec 2026 (M-P1, M-P2, L-J, L-P3, L-P4, L-K): the experimental proxy in enforce mode fails closed, and
+"""Security review of 14 Dec 2026 (M-P1, M-P2, L-J, L-P3, L-P4, L-K): the experimental proxy in enforce mode fails closed, and
 an exception group that hides its parts behind a module-level dict leaks nothing. Synthetic values only (built at
 run time in conftest); no network: the Proxy class is driven directly, without pipes or a child process.
 
@@ -238,7 +238,7 @@ def test_recipe_and_changelog_say_what_is_checked():
     # private repo: CHANGELOG_PUBLIC.md; the public export renames it CHANGELOG.md. Read whichever exists first.
     path = next(p for p in (ROOT / "CHANGELOG_PUBLIC.md", ROOT / "CHANGELOG.md") if p.exists())
     changelog = path.read_text(encoding="utf-8")
-    release = changelog.split("\n## ", 2)[1]                    # the newest release section
+    release = changelog.split("\n## 2026.12.1 ", 1)[1].split("\n## ", 1)[0]      # the release that added the proxy
     proxy_lines = [ln for ln in release.splitlines() if "stdio proxy" in ln or "(experimental proxy)" in ln]
     assert len(proxy_lines) == 2
     for text in [para] + proxy_lines:

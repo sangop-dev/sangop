@@ -1,4 +1,4 @@
-"""Shield review of 26 Nov 2026 (M-A): a BaseException that keeps its type (asyncio.CancelledError,
+"""Security review of 26 Nov 2026 (M-A): a BaseException that keeps its type (asyncio.CancelledError,
 KeyboardInterrupt, a library's own BaseException, a BaseExceptionGroup) must not carry the tool's own frame locals
 (the revealed argument, the rows the tool read) in its traceback. All values are synthetic."""
 import asyncio

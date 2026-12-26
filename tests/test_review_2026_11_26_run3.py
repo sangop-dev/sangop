@@ -14,13 +14,12 @@ import sys
 import traceback
 
 import pytest
+from conftest import PAN, PHONE
 
 import sangop
 from sangop.guard import SangopToolError
 
 EMAIL = "meera.iyer@example.net"
-PAN = "ABCPE1234F"
-PHONE = "9876543210"
 RAW = (EMAIL, PAN, PHONE)
 
 

@@ -5,18 +5,21 @@ import hashlib
 import re
 
 import pytest
+from conftest import PAN
 
 import sangop
 from sangop.sqlguard import SqlPolicy, check_sql
 from sangop.tokenizer import TOKEN_RE, Vault, detokenize_text, scrub_text
 
+PAN_2 = PAN[:-1] + ("A" if PAN[-1] != "A" else "B")          # differs in the last letter only
+
 # ============================== M5 =========================================================================
 
 def test_m5_tokens_are_64_bit():
     v = Vault(b"k" * 32)
-    t = v.token_for("PAN", "ABCPE1234F")
+    t = v.token_for("PAN", PAN)
     assert re.fullmatch(r"\[PII_PAN_[0-9a-f]{16}\]", t)
-    assert v.reveal(t) == "ABCPE1234F"
+    assert v.reveal(t) == PAN
 
 
 def test_m5_no_collisions_in_200k_values():
@@ -30,13 +33,13 @@ def test_m5_forced_collision_gets_a_longer_token_and_both_values_reveal_correctl
         def _hex(self, kind, value):                      # first 16 hex chars identical for every value
             return "a" * 16 + hashlib.sha256(value.encode()).hexdigest()
     v = Weak(b"k" * 32)
-    t1, t2 = v.token_for("PAN", "ABCPE1234F"), v.token_for("PAN", "ABCPE1234G")
+    t1, t2 = v.token_for("PAN", PAN), v.token_for("PAN", PAN_2)
     assert t1 != t2
-    assert v.reveal(t1) == "ABCPE1234F" and v.reveal(t2) == "ABCPE1234G"
-    assert v.token_for("PAN", "ABCPE1234F") == t1          # stable
+    assert v.reveal(t1) == PAN and v.reveal(t2) == PAN_2
+    assert v.token_for("PAN", PAN) == t1          # stable
     assert TOKEN_RE.fullmatch(t1) and TOKEN_RE.fullmatch(t2)
-    out, _ = scrub_text("a ABCPE1234F b ABCPE1234G", v)
-    assert detokenize_text(out, v) == "a ABCPE1234F b ABCPE1234G"
+    out, _ = scrub_text(f"a {PAN} b {PAN_2}", v)
+    assert detokenize_text(out, v) == f"a {PAN} b {PAN_2}"
 
 
 def test_m5_same_value_different_kind_different_token():

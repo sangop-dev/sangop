@@ -10,6 +10,7 @@ disk or to the audit ledger.
 
 from __future__ import annotations
 
+import codecs
 import collections
 import collections.abc
 import copy
@@ -27,7 +28,7 @@ from collections import Counter
 from typing import Any, Callable, Dict, Iterable, Optional, Tuple
 
 from . import media as _media
-from .detectors import find_all
+from .detectors import Finding, find_all
 
 try:  # sqlite3 is in the standard library but may be missing in stripped builds
     import sqlite3
@@ -58,6 +59,8 @@ class Vault:
     lock, the first time a value is refused (again only after ``clear()``).
     """
 
+    opened: tuple = ()               # see ``OpenedVault``
+
     def __init__(self, session_key: Optional[bytes] = None, max_entries: Optional[int] = None,
                  on_full: Optional[Callable[[int], None]] = None) -> None:
         self._key = session_key or secrets.token_bytes(32)
@@ -69,7 +72,7 @@ class Vault:
         self._full_reported = False
 
     def _hex(self, kind: str, value: str) -> str:
-        return hmac.new(self._key, f"{kind}\x00{value}".encode(), hashlib.sha256).hexdigest()
+        return hmac.new(self._key, f"{kind}\x00{value}".encode("utf-8", "surrogatepass"), hashlib.sha256).hexdigest()
 
     @property
     def is_full(self) -> bool:
@@ -123,6 +126,84 @@ class Vault:
         return len(self._map)
 
 
+class OpenedVault:
+    """A vault together with the values that one call turned back into real ones: ``opened`` holds ``(kind, value)`` pairs.
+    Wherever such a value stands in what the tool gives back it is replaced, also where no rule finds it (a UPI ID with a
+    handle that is on no list, a number glued to a word). Only its exact text; the values are kept for the one call."""
+    __slots__ = ("_vault", "opened")
+
+    def __init__(self, vault: Any, opened: Iterable[Tuple[str, str]]) -> None:
+        self._vault, self.opened = vault, tuple(opened)
+
+    def token_for(self, kind: str, value: str) -> str:
+        return self._vault.token_for(kind, value)
+
+
+# A shorter value is replaced only where no letter or digit touches it: "ab@xy" is a part of many other texts.
+_GLUED_FROM = 8
+_FEW_OPENED = 32
+
+
+def _places(text: str, opened: Iterable[Tuple[str, str]]) -> list:
+    """``(start, end, kind)`` of the ``opened`` values in ``text``, unsorted."""
+    out = []
+
+    def alone(start: int, end: int) -> bool:
+        return end - start >= _GLUED_FROM or not (text[start - 1:start].isalnum() or text[end:end + 1].isalnum())
+
+    opened = tuple(opened)
+    if len(opened) <= _FEW_OPENED:
+        for kind, value in opened:
+            at = text.find(value) if value else -1
+            while at >= 0:
+                if alone(at, at + len(value)):
+                    out.append((at, at + len(value), kind))
+                at = text.find(value, at + 1)
+        return out
+    by_length: Dict[int, Dict[str, str]] = {}
+    for kind, value in opened:
+        by_length.setdefault(len(value), {})[value] = kind
+    for size, values in by_length.items():                       # many values: one look-up at each place, not one search each
+        for at in range(len(text) - size + 1 if size else 0):
+            found = values.get(text[at:at + size])
+            if found is not None and alone(at, at + size):
+                out.append((at, at + size, found))
+    return out
+
+
+def _find(text: str, kinds: Optional[Iterable[str]], vault: Any) -> list:
+    """``find_all``, and the places of the values that this call opened. Where the two overlap they become one finding."""
+    findings = find_all(text, kinds) if len(text) >= 6 else []   # find_all reports nothing in fewer than 6 characters
+    if not vault.opened:
+        return findings
+    places = _places(text, vault.opened)
+    if not places:
+        return findings
+    spans = sorted([(a, -b, 0, kind) for a, b, kind in places] + [(f.start, -f.end, 1, f.kind) for f in findings])
+    out: list = []
+    for start, minus_end, _, kind in spans:
+        if out and start < out[-1][1]:
+            out[-1][1] = max(out[-1][1], -minus_end)
+        else:
+            out.append([start, -minus_end, kind])
+    return [Finding(kind, "secret" if kind.startswith("SECRET_") else "pii", a, b, text[a:b]) for a, b, kind in out]
+
+
+def redact_values(text: str, values: Iterable[Tuple[str, str]]) -> str:
+    """``text`` with these ``(kind, value)`` pairs redacted in any letter case, then everything the rules find. For the
+    reasons of the SQL check, which name tables in lower case (a PAN is not a PAN any more then)."""
+    low = text.lower()
+    pairs = {(kind, value.lower()) for kind, value in values}
+    if pairs and len(low) != len(text):                          # a few letters get longer: the places would not fit
+        text = low
+    out, last = [], 0
+    for start, end, kind in sorted(_places(low, pairs)):
+        if start >= last:
+            out += [text[last:start], f"[REDACTED_{kind}]"]
+        last = max(last, end)
+    return scrub_text("".join(out) + text[last:], Vault(), "redact")[0]
+
+
 def scrub_text(
     text: str,
     vault: Vault,
@@ -132,9 +213,7 @@ def scrub_text(
     """Return (new_text, counts_by_kind). Shadow mode returns text unchanged."""
     if mode not in MODES:
         raise ValueError(f"mode must be one of {MODES}")
-    if len(text) < 6:
-        return text, _EMPTY          # find_all reports nothing in fewer than 6 characters (speed)
-    findings = find_all(text, kinds)
+    findings = find_all(text, kinds) if not vault.opened else _find(text, kinds, vault)
     if not findings:
         return text, _EMPTY
     counts: Counter = Counter(f.kind for f in findings)
@@ -149,8 +228,110 @@ def scrub_text(
     return "".join(out), counts
 
 
+# Byte order marks a tool's bytes can start with: (mark, codec, bytes per unit). UTF-32 first: its little-endian mark
+# starts with the UTF-16 one.
+_BYTE_ORDER_MARKS = (
+    (codecs.BOM_UTF32_LE, "utf-32-le", 4), (codecs.BOM_UTF32_BE, "utf-32-be", 4),
+    (codecs.BOM_UTF16_LE, "utf-16-le", 2), (codecs.BOM_UTF16_BE, "utf-16-be", 2),
+)
+_LONE_SURROGATE = re.compile("[\ud800-\udfff]")
+
+
+def _scrub_bytes(raw: bytes, vault: Vault, mode: str, kinds: Optional[tuple]) -> Tuple[bytes, Counter]:
+    """Scrub bytes as text and return ``(new bytes, counts)``; bytes outside a masked value are kept exactly.
+
+    Bytes that start with a UTF-32 / UTF-16 byte order mark are read in that encoding and written back in it. All
+    bytes are then read as UTF-8 as well (bytes that only look marked are not skipped). UTF-16 / UTF-32 without a
+    mark is not recognised (README, Known limits)."""
+    counts: Counter = Counter()
+    for mark, codec, unit in _BYTE_ORDER_MARKS:
+        if not raw.startswith(mark):
+            continue
+        end = len(raw) - (len(raw) - len(mark)) % unit             # a character cut in half at the end stays as it is
+        if unit == 4:                                              # one character per unit, a broken unit is U+FFFD
+            found = _find(raw[len(mark):end].decode(codec, "replace"), kinds, vault)
+            counts.update(f.kind for f in found)
+            if found and mode != "shadow":
+                out, last = [], 0
+                for f in found:
+                    out += [raw[last:len(mark) + 4 * f.start], _replacement(f, vault, mode).encode(codec)]
+                    last = len(mark) + 4 * f.end
+                raw = b"".join(out) + raw[last:]
+            break
+        try:
+            text = raw[len(mark):end].decode(codec, "surrogatepass")
+        except UnicodeDecodeError:
+            continue
+        parts, c = _masked_parts(text, _LONE_SURROGATE.sub("\ufffd", text), vault, mode, kinds)
+        if c:
+            counts.update(c)
+            if mode != "shadow":
+                raw = mark + "".join(parts).encode(codec, "surrogatepass") + raw[end:]
+        break
+    text = raw.decode("utf-8", "replace")
+    findings = _find(text, kinds, vault)
+    if not findings:
+        return raw, counts
+    counts.update(f.kind for f in findings)
+    if mode == "shadow":
+        return raw, counts
+    spans = _byte_spans(raw, text, findings)
+    if spans is None:                                              # pragma: no cover - offsets that do not fit
+        return scrub_text(text, vault, mode, kinds)[0].encode("utf-8"), counts
+    out, last = [], 0
+    for f, (start, stop) in zip(findings, spans):
+        out.append(raw[last:start])
+        out.append(_replacement(f, vault, mode).encode("utf-8"))
+        last = stop
+    out.append(raw[last:])
+    return b"".join(out), counts
+
+
+def _replacement(f: Any, vault: Vault, mode: str) -> str:
+    return vault.token_for(f.kind, f.value) if mode == "tokenize" else f"[REDACTED_{f.kind}]"
+
+
+def _masked_parts(text: str, view: str, vault: Vault, mode: str, kinds: Optional[tuple]) -> Tuple[list, Counter]:
+    """The pieces of ``text`` with the values found in ``view`` (same length) replaced, and the counts."""
+    findings = _find(view, kinds, vault)
+    out, last = [], 0
+    for f in findings:
+        out += [text[last:f.start], _replacement(f, vault, mode) if mode != "shadow" else ""]
+        last = f.end
+    out.append(text[last:])
+    return out, Counter(f.kind for f in findings)
+
+
+def _byte_spans(raw: bytes, text: str, findings: list) -> Optional[list]:
+    """Where each finding of ``text`` (``raw`` read as UTF-8 with U+FFFD for each bad sequence) sits in ``raw``.
+    One pass. None if a span does not read back as the text found (never expected; the caller then falls back)."""
+    spans, t, b = [], 0, 0
+
+    def forward(to: int) -> int:
+        nonlocal t, b
+        while True:
+            bad = text.find("\ufffd", t, to)
+            stop = to if bad < 0 else bad
+            b += len(text[t:stop].encode("utf-8"))
+            t = stop
+            if bad < 0:
+                return b
+            try:
+                raw[b:b + 4].decode("utf-8")
+                b += 3                                             # a real U+FFFD in the data
+            except UnicodeDecodeError as e:
+                b += e.end if e.start == 0 else 3
+            t += 1
+
+    for f in findings:
+        spans.append((forward(f.start), forward(f.end)))
+    if any(raw[x:y].decode("utf-8", "replace") != text[f.start:f.end] for f, (x, y) in zip(findings, spans)):
+        return None                                                # pragma: no cover
+    return spans
+
+
 _MAX_DEPTH = 40
-_SCALAR_NO_PII = (bool, type(None), complex)
+_SCALAR_NO_PII = (bool, type(None))
 
 # Internal review (26 Oct 2026), F1: a lazy iterable nested inside a result (generator, map, zip, filter, iter, chain, ...) is
 # read into a list - at most this many items - and scrubbed like a list. A longer one, an async iterable (it cannot
@@ -159,6 +340,15 @@ MAX_LAZY_ITEMS = 10_000
 
 
 MEDIA_MODES = ("block", "allow")
+
+
+def _safe_mime(claimed: Any) -> Any:
+    """The MIME type a tool claims goes into the ledger and names the placeholder, so it may hold no value: a long one, or
+    one in which the rules find something, is cut to its first part."""
+    if not isinstance(claimed, str) or (len(claimed) <= 100 and not find_all(claimed)):
+        return claimed
+    main = claimed.split("/", 1)[0].strip().lower()
+    return f"{main}/unknown" if main in ("image", "audio", "video") else "application/unknown"
 
 
 class _Ctx:
@@ -220,6 +410,7 @@ def _media_bytes(obj: Any, mode: str, ctx: _Ctx) -> Any:
 def _media_b64(b64: str, claimed: Optional[str], mode: str, ctx: _Ctx, *, hint: Optional[Tuple[str, str]] = None
                ) -> Tuple[bool, str]:
     """Decode base64 media fully; record it; return (replace?, kind). Decoding errors fail closed."""
+    claimed = _safe_mime(claimed)
     try:
         raw = _media.b64_decode_full(b64) if b64 else b""
     except Exception:                                            # noqa: BLE001 - fail closed
@@ -240,11 +431,11 @@ def _media_b64(b64: str, claimed: Optional[str], mode: str, ctx: _Ctx, *, hint: 
                            size=len(raw), raw=raw), kind
 
 
-def _data_uri_media(m: "re.Match[str]", mode: str, ctx: _Ctx) -> Optional[Tuple[bool, str]]:
+def _data_uri_media(m: "_media.DataUri", mode: str, ctx: _Ctx) -> Optional[Tuple[bool, str]]:
     """M0-2: every ``;base64`` data URI is decoded and sniffed, whatever MIME type it claims. A media MIME type
     (image/audio/video/pdf/octet-stream) is media even if the bytes are not recognised (and fails closed if they
     cannot be decoded); any other claimed type is media only when the decoded bytes are. None = not media."""
-    claimed = (m.group("mime") or "").lower() or None
+    claimed = (_safe_mime(m.group("mime")) or "").lower() or None
     b64 = m.group("b64")
     if _media.is_media_mime(claimed):
         return _media_b64(b64, claimed, mode, ctx)
@@ -264,42 +455,63 @@ def _data_uri_media(m: "re.Match[str]", mode: str, ctx: _Ctx) -> Optional[Tuple[
 
 
 def _has_data_scheme(s: str) -> bool:
-    """True if ``s`` may hold a ``data:`` URI, in any letter case (``DATA_URI_RE`` ignores case). The case-folded
+    """True if ``s`` may hold a ``data:`` URI, in any letter case (``media.data_uris`` ignores case). The case-folded
     copy is made only when the string has a ':' (speed)."""
     return ":" in s and "data:" in s.casefold()
 
 
 def _media_str(text: str, vault: Vault, mode: str, kinds: Optional[tuple], counts: Counter, ctx: _Ctx) -> Any:
     """A string that IS long base64 media, or that CONTAINS data: URIs or base64 media pieces (M0-1).
-    ``_NOT_MEDIA`` if none. Text around a media piece is still scanned for PII; the piece itself never is."""
-    if len(text) >= _media.MIN_B64_CHARS and len(text) <= 64 * 1024 * 1024:
+    ``_NOT_MEDIA`` if none. Text around a media piece is still scanned for PII; the piece itself never is. Media is looked
+    for in ``view``, in which "\\/" and "%2F" are a "/" (``place`` leads back to ``text``), and in ``text`` as it is."""
+    view, place = _media.escaped_view(text) if "\\" in text or "%" in text else (text, lambda i: i)
+    if len(text) >= _media.MIN_B64_CHARS and len(view) <= 64 * 1024 * 1024:
         # the whole string is base64 (line-wrapped base64 included)
         try:
-            hit = _media.b64_media_candidate(text)
+            hit = _media.b64_media_candidate(view) or (None if view is text else _media.b64_media_candidate(text))
         except Exception:                                        # noqa: BLE001 - fail closed
             if _media_decision(ctx, mode, kind="unknown", sniffed_mime=None, claimed_mime=None, size=None,
                                raw=None, reason="error"):
                 return _media_placeholder("unknown")
             return text
         if hit is not None:
-            replace, kind = _media_b64(text, None, mode, ctx, hint=hit)
+            replace, kind = _media_b64(view, None, mode, ctx, hint=hit)
             return _media_placeholder(kind) if replace else text
-    pieces: list = []                                            # (start, end, replace?, kind)
+    pieces: list = []                                            # (start, end, replace?, kind), places in ``text``
     if _has_data_scheme(text):
-        for m in _media.DATA_URI_RE.finditer(text):
+        uris = {place(m.start()): (place(m.end()), m) for m in _media.data_uris(view)}
+        if view is not text:                                     # in the view a URI can take the head of the next one
+            uris = {**{m.start(): (m.end(), m) for m in _media.data_uris(text)}, **uris}
+        for start in sorted(uris):
+            end, m = uris[start]
             got = _data_uri_media(m, mode, ctx)
-            if got is not None:
-                pieces.append((m.start(), m.end(), got[0], got[1]))
-    if len(text) >= _media.MIN_B64_CHARS:
+            if got is None:
+                continue
+            if pieces and start < pieces[-1][1]:                 # one over the other: one piece
+                first, before, replace, kind = pieces.pop()
+                start, end, got = first, max(before, end), (replace or got[0], kind)
+            pieces.append((start, end, got[0], got[1]))
+    if len(view) >= _media.MIN_B64_CHARS:
         taken = [(a, b) for a, b, _, _ in pieces]
-        for m in _media.B64_RUN_RE.finditer(text):
-            if any(a < m.end() and m.start() < b for a, b in taken):
-                continue                                         # already handled as part of a data: URI
-            run = m.group(0)
+        near = 0                                                 # both go from left to right: one pass over ``taken``
+        for m in _media.B64_RUN_RE.finditer(view):
+            run, start, end = m.group(0), place(m.start()), place(m.end())
+            while near < len(taken) and taken[near][1] <= start:
+                near += 1
+            if near < len(taken) and taken[near][0] < end:
+                end = taken[near][0]                             # from there on it is already handled, as a data: URI
+                if end - start < _media.MIN_B64_CHARS:
+                    continue
+                run = _media.escaped_view(text[start:end])[0]
             try:
                 hit = _media.b64_run_media(run)
+                if hit is None and view is not text:
+                    behind = _media.b64_after_escape(text, start, end)
+                    if behind is not None:
+                        start, hit = behind[0], (0, *behind[1:])
+                        run = _media.escaped_view(text[start:end])[0]
             except Exception:                                    # noqa: BLE001 - fail closed
-                pieces.append((m.start(), m.end(), _media_decision(
+                pieces.append((start, end, _media_decision(
                     ctx, mode, kind="unknown", sniffed_mime=None, claimed_mime=None, size=None, raw=None,
                     reason="error"), "unknown"))
                 continue
@@ -307,7 +519,7 @@ def _media_str(text: str, vault: Vault, mode: str, kinds: Optional[tuple], count
                 continue
             off, kind, mime = hit
             replace, kind = _media_b64(run[off:], None, mode, ctx, hint=(kind, mime))
-            pieces.append((m.start(), m.end(), replace, kind))
+            pieces.append((start, end, replace, kind))
     if not pieces:
         return _NOT_MEDIA
     pieces.sort()
@@ -429,6 +641,9 @@ def _walk(obj: Any, vault: Vault, mode: str, kinds: Optional[tuple], counts: Cou
         return items if t is list else tuple(items)
     if isinstance(obj, _SCALAR_NO_PII):
         return obj
+    if isinstance(obj, complex):                       # two floats: text only when one of them held a value
+        real, imag = (_walk(v, vault, mode, kinds, counts, depth, seen, ctx) for v in (obj.real, obj.imag))
+        return f"({real}+{imag}j)" if isinstance(real, str) or isinstance(imag, str) else obj
     num = _number_text(obj)
     if num is not None:
         new, c = scrub_text(num, vault, mode, kinds)
@@ -455,14 +670,12 @@ def _walk(obj: Any, vault: Vault, mode: str, kinds: Optional[tuple], counts: Cou
     if found is not _NOT_MEDIA:
         return found
     if isinstance(obj, (bytes, bytearray)):
-        text = bytes(obj).decode("utf-8", "replace")
-        new, c = scrub_text(text, vault, mode, kinds)
+        enc, c = _scrub_bytes(bytes(obj), vault, mode, kinds)
         if not c:
             return obj
         counts.update(c)
         if mode == "shadow":
             return obj
-        enc = new.encode("utf-8")
         return bytearray(enc) if isinstance(obj, bytearray) else enc
     if isinstance(obj, memoryview):
         # F8: read like bytes (not as a list of byte numbers); a clean view is returned unchanged
@@ -470,11 +683,11 @@ def _walk(obj: Any, vault: Vault, mode: str, kinds: Optional[tuple], counts: Cou
             raw = obj.tobytes()
         except Exception:
             return obj if mode == "shadow" else _blocked_text("memoryview could not be read")
-        new, c = scrub_text(raw.decode("utf-8", "replace"), vault, mode, kinds)
+        enc, c = _scrub_bytes(raw, vault, mode, kinds)
         if not c:
             return obj
         counts.update(c)
-        return obj if mode == "shadow" else new.encode("utf-8")
+        return obj if mode == "shadow" else enc
     if isinstance(obj, enum.Enum):
         # N2-enum: an Enum member is shared by the whole process and must never be changed; with personal data in
         # its value, the scrubbed value is returned in its place
@@ -655,7 +868,7 @@ def scrub_obj(
 ) -> Tuple[Any, Counter]:
     """Recursively scrub every string-like value inside ``obj`` (audit finding H1).
 
-    Handled: str, bytes/bytearray, big int/float/Decimal numbers, dict keys AND values, list/tuple/namedtuple/set/
+    Handled: str, bytes/bytearray/memoryview (UTF-8, or UTF-16/UTF-32 with a byte order mark), big int/float/Decimal numbers, dict keys AND values, list/tuple/namedtuple/set/
     frozenset/deque, dict views, sqlite3.Row, dataclasses, pydantic models, plain objects with attributes, and
     lazy iterables nested anywhere inside (generator, map, zip, filter, iter, chain, ...: read into a list of at most
     ``MAX_LAZY_ITEMS`` items; longer, async or failing ones become a ``[SANGOP_BLOCKED: ...]`` placeholder and an
@@ -674,6 +887,8 @@ def scrub_obj(
     """
     if media_mode not in MEDIA_MODES:
         raise ValueError(f"media_mode must be one of {MEDIA_MODES}")
+    if isinstance(kinds, str):
+        raise ValueError(f"kinds must be a tuple or a list of kinds, not text ({kinds!r})")
     counts = _counts if _counts is not None else Counter()
     kinds_t = tuple(kinds) if kinds is not None else None
     ctx = _Ctx(media_mode, _media_key)
@@ -690,7 +905,7 @@ def scrub_obj(
 
 
 def detokenize_text(text: str, vault: Vault, kinds: Optional[Iterable[str]] = None,
-                    counts: Optional[Counter] = None) -> str:
+                    counts: Optional[Counter] = None, _opened: Optional[Dict[Tuple[str, str], None]] = None) -> str:
     """Replace known tokens with their real values; unknown tokens stay.
 
     ``kinds`` (optional) limits which token kinds may be turned back: a token of any other kind stays a token.
@@ -706,19 +921,22 @@ def detokenize_text(text: str, vault: Vault, kinds: Optional[Iterable[str]] = No
             return m.group(0)
         if counts is not None:
             counts[m.group(1)] += 1
+        if _opened is not None:
+            _opened[(m.group(1), real)] = None
         return real
     return TOKEN_RE.sub(_sub, text)
 
 
 def detokenize_obj(obj: Any, vault: Vault, kinds: Optional[Iterable[str]] = None,
-                   counts: Optional[Counter] = None) -> Any:
+                   counts: Optional[Counter] = None, _opened: Optional[Dict[Tuple[str, str], None]] = None) -> Any:
+    """``_opened``: receives every ``(kind, value)`` that was turned back (the guard keeps them for the one call)."""
     allowed = None if kinds is None else frozenset(kinds)
     if isinstance(obj, str):
-        return detokenize_text(obj, vault, allowed, counts)
+        return detokenize_text(obj, vault, allowed, counts, _opened)
     if isinstance(obj, dict):
-        return {k: detokenize_obj(v, vault, allowed, counts) for k, v in obj.items()}
+        return {k: detokenize_obj(v, vault, allowed, counts, _opened) for k, v in obj.items()}
     if isinstance(obj, list):
-        return [detokenize_obj(v, vault, allowed, counts) for v in obj]
+        return [detokenize_obj(v, vault, allowed, counts, _opened) for v in obj]
     if isinstance(obj, tuple):
-        return tuple(detokenize_obj(v, vault, allowed, counts) for v in obj)
+        return tuple(detokenize_obj(v, vault, allowed, counts, _opened) for v in obj)
     return obj

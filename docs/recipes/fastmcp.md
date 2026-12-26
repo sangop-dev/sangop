@@ -1,6 +1,7 @@
 # Recipe: guard your own FastMCP tools (shadow mode, then enforce)
 
-Status: run end-to-end in-process with FastMCP 4.1 (an in-memory MCP client, no network), on synthetic data.
+Status: run end-to-end in-process with FastMCP 4.1.8 and 4.2.6 (an in-memory MCP client, no network) on 23 Dec 2026, on
+synthetic data.
 Full file: [examples/recipes/fastmcp_shadow_then_enforce.py](../../examples/recipes/fastmcp_shadow_then_enforce.py).
 
 ## What this covers
@@ -78,6 +79,7 @@ Look at three things:
 
 Restart the server with `SANGOP_MODE=enforce`. Results are now tokenized, and a refused query raises `SangopBlocked`
 with a message such as `[SQL_MULTI_STATEMENT] Sangop blocked this query: ...`, which the agent sees as the tool error.
+FastMCP also writes a long traceback to the server's stderr for each refused query; that is normal.
 Keep reading `sangop audit summary` now and then: blocks are counted by the same reason codes.
 
 ## 6. A trusted tool that needs a real value

@@ -1,4 +1,4 @@
-"""Internal AI-assisted security review, 14 Nov 2026 ("Shield"): SQL guard findings H1-H3, M1, L1, L2, L4.
+"""Internal AI-assisted security review, 14 Nov 2026: SQL guard findings H1-H3, M1, L1, L2, L4.
 
 Written before the fixes; every query is synthetic. Each case was confirmed by running it against the guard
 (and, for H1-H3, by the reviewer on a throw-away local PostgreSQL 16 / MariaDB 10.11 sandbox).

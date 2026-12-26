@@ -9,7 +9,8 @@ that deploys it. It is part of how we earn trust: no hidden claims.
 - Detects common personal identifiers and secrets in tool outputs and replaces
   them with reversible tokens (or redacts / only logs, depending on mode).
 - Parses SQL produced by AI agents and blocks writes, DDL, multi-statement,
-  unparseable, unbounded and unscoped queries according to your policy.
+  unparseable and unbounded queries according to your policy. A required filter
+  column is a reminder for a forgotten filter, not a wall between tenants.
 - Writes a local, hash-chained audit log in which the personal data it detects is
   not stored in clear.
 

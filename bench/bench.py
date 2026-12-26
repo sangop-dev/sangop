@@ -5,6 +5,7 @@ Synthetic data only.
 """
 
 import os
+import random
 import statistics
 import sys
 import tempfile
@@ -15,7 +16,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 import sangop  # noqa: E402
 from sangop.detectors import verhoeff_check_digit  # noqa: E402
 
-base = "23456789012"
+base = "2" + "".join(random.Random(7).choices("0123456789", k=10))
 AADHAAR = base + verhoeff_check_digit(base)
 
 # Sample values are made at run time, so no whole identifier-shaped value is written in this file.

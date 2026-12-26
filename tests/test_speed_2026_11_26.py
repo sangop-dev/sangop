@@ -5,6 +5,7 @@ import random
 import re
 
 import pytest
+from conftest import PHONE
 
 import sangop
 from sangop import detectors as D
@@ -41,7 +42,7 @@ def test_email_scanner_edge_forms(text):
 
 
 def test_cached_plan_follows_kinds_and_rule_set(core_rules):
-    text = "mail meera.iyer@example.net phone 9876543210 ticket TKT-123456"
+    text = f"mail meera.iyer@example.net phone {PHONE} ticket TKT-123456"
     assert {f.kind for f in D.find_all(text)} == {"EMAIL", "PHONE_IN"}
     assert {f.kind for f in D.find_all(text, ("EMAIL",))} == {"EMAIL"}
     assert {f.kind for f in D.find_all(text, ["PHONE_IN"])} == {"PHONE_IN"}
@@ -69,7 +70,7 @@ def test_cached_plan_follows_kinds_and_rule_set(core_rules):
 def test_plain_containers_are_new_objects_with_the_same_shape():
     sangop.configure(ledger_path=None, run_selftest=False)
     v = Vault(b"0" * 32)
-    row = {"email": "meera.iyer@example.net", "n": 7, "tags": ["ok", ("x", "9876543210")]}
+    row = {"email": "meera.iyer@example.net", "n": 7, "tags": ["ok", ("x", PHONE)]}
     out, counts = scrub_obj(row, v, "tokenize")
     assert out is not row and out["tags"] is not row["tags"]
     assert type(out["tags"]) is list and type(out["tags"][1]) is tuple

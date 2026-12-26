@@ -1,4 +1,4 @@
-"""Shield review of 19 Nov 2026: bounded e-mail / UPI matching (H1), exception groups (M1), traceback locals (M2),
+"""Security review of 19 Nov 2026: bounded e-mail / UPI matching (H1), exception groups (M1), traceback locals (M2),
 unusual exception attributes (L1). All values are synthetic."""
 import asyncio
 import builtins
@@ -7,6 +7,7 @@ import time
 import traceback
 
 import pytest
+import synthetic
 
 import sangop
 from sangop import find_all
@@ -127,9 +128,10 @@ def test_email_with_url_encoded_and_plain_forms_still_masked(core_rules):
 
 
 def test_upi_samples_still_masked(core_rules):
-    text = "pay to rahul.s@okaxis or upi: some.name-1@newbank"
+    known, new = synthetic.upi(), synthetic.upi(1, handle="newbank").replace("asha.test", "some.name-")
+    text = f"pay to {known} or upi: {new}"
     got = [text[f.start:f.end] for f in find_all(text, ("UPI",))]
-    assert "rahul.s@okaxis" in got and "some.name-1@newbank" in got
+    assert got == [known, new]
 
 
 # ---------------- M1: BaseExceptionGroup ----------------

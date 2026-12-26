@@ -8,6 +8,7 @@ Then, after reading `sangop audit summary`, switch to SANGOP_MODE=enforce.
 The tool here reads an in-memory SQLite table with invented rows; put your own database in its place.
 """
 import os
+import random
 import sqlite3
 
 import sangop
@@ -17,6 +18,8 @@ MODE = os.environ.get("SANGOP_MODE", "shadow")          # "shadow" = log only, "
 PII_MODE = "shadow" if MODE == "shadow" else "tokenize"
 SQL_MODE = "shadow" if MODE == "shadow" else "enforce"
 
+PHONE = str(random.randrange(7 * 10**9, 10**10))       # an invented number, made when the example runs
+
 mcp = FastMCP("orders")
 
 
@@ -24,7 +27,7 @@ def _db() -> sqlite3.Connection:
     # invented example rows; in your server this is your own read-only connection
     conn = sqlite3.connect(":memory:")
     conn.execute("CREATE TABLE orders (id TEXT, tenant_id INTEGER, phone TEXT)")
-    conn.execute("INSERT INTO orders VALUES ('ORD-2026-000123', 7, '98' || '7654' || '3210')")
+    conn.execute("INSERT INTO orders VALUES ('ORD-2026-000123', 7, ?)", (PHONE,))
     return conn
 
 

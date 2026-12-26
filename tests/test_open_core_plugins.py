@@ -7,13 +7,16 @@ when an installed plugin cannot load. Synthetic values only.
 import re
 
 import pytest
+import synthetic
+from conftest import AADHAAR, CARD, IFSC, PAN, PHONE, UPI
 
 import sangop
 from sangop import detectors as D
 from sangop import plugins
-from sangop.detectors import find_all, verhoeff_check_digit
+from sangop.detectors import find_all
 
-AADHAAR = "23456789012" + verhoeff_check_digit("23456789012")
+PHONE_5_5 = synthetic.cut(PHONE, (5, 5))
+NEW_UPI = synthetic.upi(handle="newbank")
 BASIC_KINDS = {
     "AADHAAR", "PAN", "GSTIN", "IFSC", "CARD", "EMAIL", "UPI", "PHONE_IN",
     "SECRET_PRIVATE_KEY", "SECRET_ANTHROPIC", "SECRET_OPENAI", "SECRET_GITHUB", "SECRET_AWS_ACCESS_KEY",
@@ -46,18 +49,18 @@ def test_basic_rule_set_is_active_without_plugins(core_only):
     (f"Aadhaar {AADHAAR} ok", "AADHAAR", AADHAAR),
     (f"id {AADHAAR[:4]} {AADHAAR[4:8]} {AADHAAR[8:]} ok", "AADHAAR", f"{AADHAAR[:4]} {AADHAAR[4:8]} {AADHAAR[8:]}"),
     (f"id {AADHAAR[:4]}-{AADHAAR[4:8]}-{AADHAAR[8:]} ok", "AADHAAR", f"{AADHAAR[:4]}-{AADHAAR[4:8]}-{AADHAAR[8:]}"),
-    ("PAN ABCPE1234F filed", "PAN", "ABCPE1234F"),
-    ("IFSC SBIN0001234 branch", "IFSC", "SBIN0001234"),
-    ("call 9876543210 now", "PHONE_IN", "9876543210"),
-    ("call +91 98765 43210 now", "PHONE_IN", "+91 98765 43210"),
-    ("call 98765-43210 now", "PHONE_IN", "98765-43210"),
-    ("call 09876543210 now", "PHONE_IN", "09876543210"),
+    (f"PAN {PAN} filed", "PAN", PAN),
+    (f"IFSC {IFSC} branch", "IFSC", IFSC),
+    (f"call {PHONE} now", "PHONE_IN", PHONE),
+    (f"call +91 {PHONE_5_5} now", "PHONE_IN", f"+91 {PHONE_5_5}"),
+    (f"call {PHONE_5_5.replace(' ', '-')} now", "PHONE_IN", PHONE_5_5.replace(" ", "-")),
+    (f"call 0{PHONE} now", "PHONE_IN", "0" + PHONE),
     ("mail asha.test@example.com today", "EMAIL", "asha.test@example.com"),
-    ("pay asha.test@okaxis now", "UPI", "asha.test@okaxis"),
-    ("pay via UPI asha.test@newbank now", "UPI", "asha.test@newbank"),
-    ("card 4111 1111 1111 1111 exp", "CARD", "4111 1111 1111 1111"),
-    ("card 4111-1111-1111-1111 exp", "CARD", "4111-1111-1111-1111"),
-])
+    (f"pay {UPI} now", "UPI", UPI),
+    (f"pay via UPI {NEW_UPI} now", "UPI", NEW_UPI),
+    (f"card {CARD} exp", "CARD", CARD),
+    (f"card {CARD.replace(' ', '-')} exp", "CARD", CARD.replace(" ", "-")),
+], ids=synthetic.hidden)
 def test_basic_rules_find_the_common_ascii_forms(core_only, text, kind, value):
     assert (kind, value) in _kinds(text)
 
@@ -65,9 +68,9 @@ def test_basic_rules_find_the_common_ascii_forms(core_only, text, kind, value):
 def test_basic_rules_keep_the_checksums(core_only):
     bad = AADHAAR[:-1] + str((int(AADHAAR[-1]) + 1) % 10)
     assert not [k for k in _kinds(f"id {bad} ok") if k[0] == "AADHAAR"]
-    assert not [k for k in _kinds("card 4111 1111 1111 1112 exp") if k[0] == "CARD"]
+    assert not [k for k in _kinds(f"card {CARD[:-1]}{(int(CARD[-1]) + 1) % 10} exp") if k[0] == "CARD"]
     assert not [k for k in _kinds("isbn 9780306406157 ok") if k[0] == "CARD"]
-    assert not [k for k in _kinds("call 5876543210 now") if k[0] == "PHONE_IN"]     # mobiles start 6-9
+    assert not [k for k in _kinds(f"call 5{PHONE[1:]} now") if k[0] == "PHONE_IN"]     # mobiles start 6-9
     assert not [k for k in _kinds("host user@localhost ok") if k[0] == "UPI"]
 
 
@@ -146,7 +149,7 @@ def test_only_one_plugin_may_replace_the_rule_set():
     plugins._load_for_tests([("fake", _fake_register), ("second", second)])
     try:
         with pytest.raises(RuntimeError, match="second"):
-            find_all("call 9876543210 now")
+            find_all(f"call {PHONE} now")
     finally:
         plugins._load_for_tests(None)
 
@@ -157,12 +160,12 @@ def test_a_broken_plugin_fails_closed_and_never_falls_back_to_basic():
 
     plugins._load_for_tests([("broken", broken)])
     try:
-        for call in (lambda: find_all("call 9876543210 now"), D.known_kinds, D.rules_info, sangop.selftest):
+        for call in (lambda: find_all(f"call {PHONE} now"), D.known_kinds, D.rules_info, sangop.selftest):
             with pytest.raises(RuntimeError, match="broken"):
                 call()
     finally:
         plugins._load_for_tests(None)
-    assert find_all("call 9876543210 now")          # recovered once the plugin set is valid again
+    assert find_all(f"call {PHONE} now")          # recovered once the plugin set is valid again
 
 
 def test_no_thread_runs_with_basic_rules_while_a_plugin_is_still_loading(monkeypatch):

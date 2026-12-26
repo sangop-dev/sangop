@@ -10,7 +10,9 @@ Design rules
 * Fail closed: any problem (missing file, unknown key, wrong type, unknown PII kind, retention below
   the legal floor, missing disclaimer, forbidden marketing claim) raises ``PolicyError``. A broken
   pack never silently turns into "allow everything".
-* Only ``yaml.safe_load`` is used; nothing is executed.
+* Only YAML's safe loader is used; nothing is executed. A key written twice in one mapping is an error (YAML readers
+  take the last one, so a second ``allowed_kinds`` could quietly allow more), and so are anchors and aliases (``&x``,
+  ``*x``): a few lines of them can grow without end.
 * No network, no telemetry.
 
 Engineering aid only. Not legal advice. Not a compliance guarantee. The shipped example values
@@ -50,11 +52,44 @@ def _yaml():
     return yaml
 
 
+def _load_yaml(text: str, where: str) -> Any:
+    """``yaml.safe_load`` that also refuses repeated keys (merged with ``<<`` or not), anchors and aliases."""
+    yaml = _yaml()
+
+    class Loader(yaml.SafeLoader):
+        def compose_node(self, parent: Any, index: Any) -> Any:
+            event = self.peek_event()
+            if getattr(event, "anchor", None) is not None:
+                raise PolicyError(f"{where}: line {event.start_mark.line + 1}: YAML anchors and aliases are not allowed")
+            return super().compose_node(parent, index)
+
+        def flatten_mapping(self, node: Any) -> None:
+            self._no_repeated_key(node)
+            super().flatten_mapping(node)               # puts the keys of ``<<`` next to the mapping's own
+            self._no_repeated_key(node)
+
+        def _no_repeated_key(self, node: Any) -> None:
+            seen = set()
+            for key_node, _ in node.value:
+                merge = key_node.tag == "tag:yaml.org,2002:merge"
+                key = ("<<",) if merge else self.construct_object(key_node, deep=True)
+                if key in seen:
+                    raise PolicyError(f"{where}: line {key_node.start_mark.line + 1}: the key "
+                                      f"{'<<' if merge else str(key)[:60]!r} is written twice")
+                seen.add(key)
+
+    loader = Loader(text)
+    try:
+        return loader.get_single_data()
+    finally:
+        loader.dispose()
+
+
 def _read(path: Path) -> Dict[str, Any]:
     if not path.is_file():
         raise PolicyError(f"missing policy file: {path.name}")
     try:
-        data = _yaml().safe_load(path.read_text(encoding="utf-8"))
+        data = _load_yaml(path.read_text(encoding="utf-8"), path.name)
     except PolicyError:
         raise
     except Exception as exc:
@@ -95,7 +130,8 @@ def _scan_claims(obj: Any, where: str) -> None:
 
 
 def _check_common(d: Mapping[str, Any], fname: str) -> None:
-    if d.get("schema_version") != SCHEMA_VERSION:
+    version = d.get("schema_version")
+    if type(version) is not int or version != SCHEMA_VERSION:              # True == 1 and 1.0 == 1 in Python
         raise PolicyError(f"{fname}: schema_version must be {SCHEMA_VERSION}")
     disc = _str(d.get("disclaimer"), f"{fname}: disclaimer")
     if "not legal advice" not in disc.lower():
