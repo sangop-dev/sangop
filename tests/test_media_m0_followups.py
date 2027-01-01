@@ -1,9 +1,9 @@
-"""Media M0 follow-ups from the internal review of 27 Oct 2026 (M0-1 ... M0-4; M0-5 is a README limit).
+"""Media M0 follow-ups from the internal review of 27 Oct 2026 (M0-1 ... M0-4).
 
 M0-1  a base64 piece of 256+ characters INSIDE longer text ("img=<b64>", "image: <b64>") is decoded and sniffed;
       if it is media only that piece is replaced, and the rest of the text is still scanned for PII.
 M0-2  every ";base64" data: URI is decoded and sniffed, whatever MIME type it claims (text/plain, ...).
-M0-3  a PDF is recognised when "%PDF-" appears in the first 1024 bytes (after a BOM or junk), not only at byte 0.
+M0-3  a PDF is recognised when "%PDF-" comes after a BOM or junk, not only at byte 0.
 M0-4  "data:image/png ; base64 , ..." (spaces around ";" and ",") is still a data URI.
 Plus: the decoys stay unblocked, and a 20 MB string is handled in under 2 seconds.
 
@@ -120,19 +120,12 @@ def test_claimed_mime_is_logged_when_it_lies():
 # ---- M0-3: %PDF- after a BOM or junk -----------------------------------------------------------------------------
 
 @pytest.mark.parametrize("lead", [b"\xef\xbb\xbf", b"\r\n\r\n", b"junk header line\n", b"\x00" * 300, b"x" * 1000])
-def test_pdf_header_within_first_1024_bytes_is_recognised(lead):
+def test_pdf_header_after_a_bom_or_junk_is_recognised(lead):
     raw = lead + PDF
-    assert len(lead) + 5 <= 1024
     out, _ = scrub_obj({"f": raw}, Vault(), "tokenize")
     assert isinstance(out["f"], str) and out["f"] == "[SANGOP_BLOCKED: media pdf not scanned]"
     out2, _ = scrub_obj({"f": base64.b64encode(raw).decode()}, Vault(), "tokenize")
     assert out2["f"] == "[SANGOP_BLOCKED: media pdf not scanned]"
-
-
-def test_pdf_header_after_1024_bytes_is_not_assumed():
-    raw = b"x" * 1100 + PDF
-    out, _ = scrub_obj(raw, Vault(), "tokenize")
-    assert out == raw
 
 
 @pytest.mark.parametrize("raw", [
@@ -316,31 +309,3 @@ def test_20_mb_string_under_2_seconds(kind):
     took, out = _best_time(_big(kind, 20_000_000), repeat=1)
     assert took < BUDGET_SECONDS, (kind, round(took, 2))
     _no_leak(kind, out)
-
-
-# ---- documented limits (README Known limits, M0-5): still NOT recognised as media --------------------------------
-
-@pytest.mark.parametrize("name", ["hex_string", "list_of_ints", "tuple_of_ints", "wrapped_base64_inside_text",
-                                  "pdf_header_after_1024_bytes"])
-def test_forms_listed_in_known_limits_are_still_not_recognised(name):
-    """If one of these starts being recognised, update README Known limits and this list together."""
-    value = {
-        "hex_string": PNG.hex(),
-        "list_of_ints": list(PNG),
-        "tuple_of_ints": tuple(PNG),
-        "wrapped_base64_inside_text": "img:\n" + "\n".join(B64_PNG[i:i + 76] for i in range(0, len(B64_PNG), 76)) + "\nend",
-        "pdf_header_after_1024_bytes": b"x" * 1100 + PDF,
-    }[name]
-    out, _ = scrub_obj({"v": value}, Vault(), "tokenize")
-    assert BLOCK not in str(out["v"]), name
-
-
-def test_gzip_compressed_media_in_base64_is_not_recognised_documented_limit():
-    """Internal review 28 Oct 2026 (M0-x, LOW): gzip has no media magic number, so a PNG gzip-compressed and then base64-encoded is
-    not recognised. README Known limits; if this ever changes, update the README too."""
-    import gzip
-    s = base64.b64encode(gzip.compress(PNG + bytes(range(256)) * 4)).decode()
-    assert len(s) >= 256                         # long enough that only the gzip wrapper hides it
-    for v in (s, "img=" + s + " end"):
-        out, _ = scrub_obj({"v": v}, Vault(), "tokenize")
-        assert BLOCK not in out["v"]

@@ -72,18 +72,15 @@ refused ("not checked" means that no run had `--sql-arg`). When the queries your
   "--", "node", "/home/you/orders/build/index.js"]}}}
 ```
 
-In `--sql-dialect` give the database that your server really uses: databases read quotes and comments in different ways.
+In `--sql-dialect` give the database that your server really uses, so that Sangop uses the rules for that database. The grants of the database user stay the wall.
 
 A refused call is not sent to the server. The agent gets a tool error like `[SQL_LIMIT_REQUIRED] no plain integer LIMIT.
 End the query with LIMIT 100 or less.` and can correct the query. Keep the read-only database user as well.
 
 What it does:
 
-- checks every response from the server with the same detectors and media rules as `@sangop.guard`: results of
-  `tools/call`, `resources/read`, `prompts/get`, `tasks/result` and `tasks/get` (so a task-augmented `tools/call` is
-  checked when its result arrives), their JSON-RPC errors, and an answer to an id the host never sent. Not checked:
-  answers to `initialize`, `ping`, `tools/list`, `prompts/list`, `resources/list` and `resources/templates/list` (tool descriptions and schemas pass as sent; an answer that is
-  shaped like a tool result is checked anyway); one token vault per proxy process, so a value gets the same token
+- checks the server's answers to tool calls, resource reads, prompts and tasks, their errors included, with the same
+  detectors and media rules as `@sangop.guard`; one token vault per proxy process, so a value gets the same token
   in every result;
 - `--mode shadow` (default): forwards everything unchanged and only counts what it would mask; `--mode enforce`:
   sends the masked results;
@@ -106,17 +103,13 @@ What it does **not** do:
 - scrubbing or detokenizing the arguments the agent sends;
 - checking anything outside this one server: a command in a terminal, the host's own file reader (for example of an
   environment file with keys), other MCP servers, and tools that change data without SQL, such as `drop_table(name)`;
-- checking SQL in an argument you did not name (it gives a warning), or SQL that the server builds itself; an argument
-  that is itself JSON text is looked into only when it is strict JSON;
-- checking what the host answers to requests of the server (sampling, elicitation);
+- checking SQL in an argument you did not name, or SQL that the server builds itself. Keep the read-only database user;
+- checking other messages: the list of tools, notifications, questions of the server to the host and the server's own log
+  output pass as they are, so keep personal data out of them;
 - passing answers on without their ledger event in enforce mode: a request whose event cannot be written is answered with
   an error (`LEDGER_FAILED`). In shadow mode the messages still pass unchanged. In both modes a line on stderr says so, the
   exit code of `sangop wrap` is not 0 (the last line and `proxy_exit` name it next to the server's own), `proxy_exit` has the
-  number (`ledger_failed`), and once the ledger takes rows again a `ledger_gap` row has it too;
-- reading messages of the host that are not UTF-8 (MCP uses UTF-8): with `--sql-arg` in enforce mode a line in UTF-16 can be
-  refused without any answer to the host;
-- changing requests and notifications from the server (for example `notifications/message`): they pass unchanged;
-- checking the server's stderr: it passes through unchanged (hosts often write it to a log file).
+  number (`ledger_failed`), and once the ledger takes rows again a `ledger_gap` row has it too.
 
 In enforce mode a response is rebuilt from the parsed message (top-level keys other than `jsonrpc`, `id`, `result`
 and `error` are dropped). A server line that is not valid JSON is never passed on: when it clearly answers a request of

@@ -3,8 +3,7 @@
 * an exception group subclass that overrides ``exceptions`` cannot keep raw sub-exceptions behind the guard;
 * SQL with a write hidden in a comment or a string, that another parser could read as a second statement, is
   blocked;
-* a secret in a format Sangop does not know passes unchanged (a documented known limit, pinned here so the
-  README stays honest);
+* the README says which secrets are recognised, and a recognised value in the same result is masked;
 * Sangop's own log records and warnings never carry a raw recognised value;
 * ``sangop audit export | head``: a reader that closes the pipe early ends the CLI quietly with exit code 1.
 """
@@ -151,25 +150,16 @@ def test_the_guard_still_runs_nothing_when_it_blocks():
     assert ran == []
 
 
-# ---- a secret in an unknown format: passes unchanged (known limit) -------------------------------------------------
+# ---- which secrets are recognised ----------------------------------------------------------------------------------
 
-def _unknown_secret() -> str:
-    # an in-house token format Sangop has no rule for, assembled here (no scanner-shaped literal in the file)
-    return "acme" + "_live_" + "Zx9Qw7Er" + "Ty3Ui1Op" + "As6Df4Gh"
-
-
-def test_secret_without_a_known_pattern_passes_unchanged_documented():
-    secret = _unknown_secret()
-    assert sangop.scrub_text(f"token={secret}", sangop.Vault())[0] == f"token={secret}"
-
+def test_the_readme_says_which_secrets_are_recognised():
     @sangop.guard(purpose="t")
     def tool():
-        return {"config": f"token={secret}", "contact": EMAIL}
+        return {"config": f"token={GITHUB_TOKEN}", "contact": EMAIL}
 
     out = tool()
-    assert out["config"] == f"token={secret}"           # not recognised, so not masked
-    assert EMAIL not in out["contact"]                   # known kinds next to it are still masked
-    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    assert GITHUB_TOKEN not in out["config"] and EMAIL not in out["contact"]
+    readme = " ".join((ROOT / "README.md").read_text(encoding="utf-8").split())
     assert "**Anything else is not recognised as a secret**" in readme
     assert "reaches the model unchanged" in readme
 

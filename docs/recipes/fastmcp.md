@@ -16,7 +16,8 @@ Full file: [examples/recipes/fastmcp_shadow_then_enforce.py](../../examples/reci
 
 - Tools that are not wrapped with `@sangop.guard` (see [third-party-and-typescript-servers.md](third-party-and-typescript-servers.md)).
 - The arguments the agent sends: they are not scrubbed (a SQL argument is checked, not scrubbed).
-- Formats Sangop does not know; images, PDFs and audio are blocked by default, not scanned.
+- Keys and passwords outside the nine formats; names, postal addresses and bank account numbers.
+- Images, PDFs and audio are blocked by default, not scanned.
 
 ## 1. Install
 

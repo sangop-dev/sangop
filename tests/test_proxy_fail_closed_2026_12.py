@@ -8,7 +8,7 @@ run time in conftest); no network: the Proxy class is driven directly, without p
 * numeric ids are compared as numbers (1 == 1.0); 1 and "1" stay different ids;
 * enforce output is always rebuilt from the parsed object: no top-level keys besides jsonrpc, id, result and error,
   a string ``error`` is scrubbed, and a duplicate ``result`` key cannot smuggle the raw first copy through;
-* the README Known limits say that the server's stderr passes unchanged and how tasks are handled.
+* the README and the recipe say what the proxy checks and that other messages pass as they are.
 """
 import builtins
 import json
@@ -220,16 +220,17 @@ def test_unmatched_answer_is_in_the_ledger_without_values():
 def _proxy_known_limit() -> str:
     text = (ROOT / "README.md").read_text(encoding="utf-8")
     limits = text.split("## Known limits (open core)", 1)[1].split("\n## ", 1)[0]
-    item = [p for p in limits.split("\n- ") if "`sangop wrap` proxy" in p]
+    item = [p for p in limits.split("\n- ") if p.startswith("The `sangop wrap` proxy")]
     assert len(item) == 1
     return item[0]
 
 
-def test_readme_known_limits_name_stderr_and_tasks():
-    item = _proxy_known_limit()
-    assert "stderr" in item and "tasks" in item
-    for method in getattr(proxy_mod, "SAFE_METHODS", ("initialize",)):
-        assert f"`{method}`" in item
+def test_readme_says_what_the_proxy_checks_and_what_passes():
+    item, readme = (" ".join(text.split()) for text in (_proxy_known_limit(), (ROOT / "README.md").read_text(encoding="utf-8")))
+    assert "checks its answers to tool calls, resource reads and prompts" in item
+    assert "Other messages and the server's own log output pass as they are, so keep personal data out of them." in item
+    assert ("It checks the server's answers to tool calls, resource reads, prompts and tasks, their errors included" in readme
+            and "Other messages, such as the list of tools, pass as they are." in readme)
 
 
 def test_recipe_and_changelog_say_what_is_checked():
@@ -241,9 +242,11 @@ def test_recipe_and_changelog_say_what_is_checked():
     release = changelog.split("\n## 2026.12.1 ", 1)[1].split("\n## ", 1)[0]      # the release that added the proxy
     proxy_lines = [ln for ln in release.splitlines() if "stdio proxy" in ln or "(experimental proxy)" in ln]
     assert len(proxy_lines) == 2
-    for text in [para] + proxy_lines:
+    for text in proxy_lines:
         assert "stderr" in text
-    assert "tasks/result" in para and "prompts/get" in para
+    said = " ".join(para.split())
+    assert "checks the server's answers to tool calls, resource reads, prompts and tasks, their errors included" in said
+    assert "the server's own log output pass as they are, so keep personal data out of them" in said
     assert any("tasks/result" in ln and "prompts/get" in ln for ln in proxy_lines)
     assert not any("other messages pass unchanged" in ln for ln in proxy_lines)
 

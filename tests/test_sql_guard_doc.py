@@ -43,5 +43,5 @@ def test_doc_example_is_blocked_with_its_code(code, sql, policy):
 def test_doc_names_the_first_layer():
     text = DOC.read_text(encoding="utf-8")
     for needed in ("not a permission system", "read-only database role", "statement_timeout", "experimental",
-                   "Parser differences"):
-        assert needed in text
+                   "is up to the database, so its permissions stay the main defence"):
+        assert needed in " ".join(text.split())

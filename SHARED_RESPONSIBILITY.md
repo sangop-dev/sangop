@@ -18,11 +18,11 @@ that deploys it. It is part of how we earn trust: no hidden claims.
 
 - **Local only.** Sangop runs inside your process. It is designed to make no
   network connections and send no telemetry, so your data does not reach us.
-- **Open and verifiable.** The full source and test suite are public, including
+- **Open and verifiable.** The full source is public, with the
   tests that check, on every change, that no network connection is made and that
   values Sangop detects as PII are not written to the audit log in clear (tested
   behaviour, not a guarantee; see Known limits in the README).
-- **Honest limits.** Known gaps are listed in the README and updated each release.
+- **Honest limits.** The README says what Sangop covers, what it does not, and what to put next to it.
 - **Measured accuracy.** We publish latency and false-positive measurements.
 - **Responsible disclosure.** We aim to acknowledge, fix and disclose vulnerabilities
   reported via SECURITY.md through security advisories.

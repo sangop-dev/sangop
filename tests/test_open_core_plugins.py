@@ -1,6 +1,6 @@
 """Open core and the rules-plugin hook.
 
-Written before the split (failing first): the open core runs a basic rule set (ASCII digits only) when no rules
+Written before the split (failing first): the open core runs a basic rule set when no rules
 plugin is installed, reports which rule set is active, rejects plugin options it does not know, and fails closed
 when an installed plugin cannot load. Synthetic values only.
 """
@@ -72,13 +72,6 @@ def test_basic_rules_keep_the_checksums(core_only):
     assert not [k for k in _kinds("isbn 9780306406157 ok") if k[0] == "CARD"]
     assert not [k for k in _kinds(f"call 5{PHONE[1:]} now") if k[0] == "PHONE_IN"]     # mobiles start 6-9
     assert not [k for k in _kinds("host user@localhost ok") if k[0] == "UPI"]
-
-
-def test_open_core_reads_ascii_digits_only(core_only):
-    """Honest limit of the open core (README Known limits): digits written in another script are not read."""
-    deva = AADHAAR.translate(str.maketrans("0123456789", "०१२३४५६७८९"))
-    assert _kinds(f"id {deva} ok") == []
-    assert all(r"\d" not in d.pattern.pattern for d in D.BASIC_DETECTORS)
 
 
 def test_selftest_reports_the_active_rule_set(core_only):

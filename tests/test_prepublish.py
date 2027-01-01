@@ -91,6 +91,29 @@ def test_missing_private_list_means_empty_and_checks_still_run(tmp_path):
     assert status(res, "required files") == "PASS" and status(res, "risky legal claims") == "PASS"
 
 
+EXPORTER = "import shutil\n\n\ndef build(root, out):\n    shutil.copytree(root, out, ignore=lambda folder, names: {'scripts'} & set(names))\n"
+LISTS = {"scripts/make_public_export.py": EXPORTER, "scripts/pro_markers.txt": "# list\n_A_MARKER_X\n",
+         "scripts/private_strings.txt": "# list\nPRIVATE_DIR_X\n"}
+
+
+@pytest.mark.parametrize("name", ["pro_markers.txt", "private_strings.txt"])
+@pytest.mark.parametrize("flags", [[], ["--no-export"]])
+def test_in_the_private_repository_a_missing_or_empty_list_fails(tmp_path, capsys, name, flags):
+    """A check that compares with nothing must not pass (it used to say PASS, "0 checked")."""
+    assert pc.main(["--root", str(make(tmp_path / "whole", LISTS))]) == 0
+    assert "private lists" in capsys.readouterr().out
+    rel = f"scripts/{name}"
+    for case, extra in (("missing", {k: v for k, v in LISTS.items() if k != rel}), ("empty", {**LISTS, rel: "# list\n\n"})):
+        assert pc.main(["--root", str(make(tmp_path / case, extra)), *flags]) == 1
+        out = capsys.readouterr().out
+        assert "missing or empty" in out and rel in out
+
+
+def test_a_public_checkout_has_no_such_lists_and_is_not_asked_for_them(tmp_path, capsys):
+    assert pc.main(["--root", str(make(tmp_path))]) == 0
+    assert "private lists" not in capsys.readouterr().out
+
+
 def test_extra_claim_files_come_from_the_private_list(tmp_path):
     root = make(tmp_path, {"scripts/private_check_files.txt": "# list\n../outside.md\nmissing.md\n"})
     (root.parent / "outside.md").write_text("x\n", encoding="utf-8")
@@ -177,10 +200,10 @@ def run(root):
 
 
 @pytest.mark.parametrize("stub_status, code", [("PASS", 0), ("FAIL", 1)])
-def test_maintainers_extra_checks_run_when_present(tmp_path, monkeypatch, stub_status, code):
+def test_maintainers_extra_checks_run_when_asked_for(tmp_path, monkeypatch, stub_status, code):
     monkeypatch.delenv("SANGOP_SKIP_PRIVATE_CHECKS", raising=False)   # set when the maintainers' check runs this suite
     root = make(tmp_path, {"scripts/private_checks.py": STUB.format(status=stub_status)})
-    assert pc.main(["--root", str(root)]) == code
+    assert pc.main(["--root", str(root), "--with-private-checks"]) == code
     assert (root / "ran.txt").read_text(encoding="utf-8") == "yes"
 
 
@@ -188,15 +211,34 @@ def test_extra_checks_can_be_skipped(tmp_path, monkeypatch):
     monkeypatch.delenv("SANGOP_SKIP_PRIVATE_CHECKS", raising=False)
     root = make(tmp_path, {"scripts/private_checks.py": STUB.format(status="FAIL")})
     assert pc.main(["--root", str(root), "--skip-private-checks"]) == 0
+    assert pc.main(["--root", str(root), "--with-private-checks", "--skip-private-checks"]) == 0
     monkeypatch.setenv("SANGOP_SKIP_PRIVATE_CHECKS", "1")
-    assert pc.main(["--root", str(root)]) == 0
+    assert pc.main(["--root", str(root), "--with-private-checks"]) == 0
     assert not (root / "ran.txt").exists()
+
+
+def test_without_the_flag_nothing_outside_the_folder_is_run_or_read(tmp_path, monkeypatch, capsys):
+    """Without a clear flag the check stays inside its own folder: no extra checks, no text of a neighbouring folder."""
+    monkeypatch.delenv("SANGOP_SKIP_PRIVATE_CHECKS", raising=False)
+    root = make(tmp_path, {"scripts/private_checks.py": STUB.format(status="FAIL"),
+                           "scripts/private_check_files.txt": "../neighbour/README.md\ndocs/inside.md\n", "docs/inside.md": "x\n"})
+    outside = root.parent / "neighbour" / "README.md"
+    outside.parent.mkdir()
+    outside.write_text("It stops " + "all leaks.\n", encoding="utf-8")
+    read = []
+    real = Path.read_text
+    monkeypatch.setattr(Path, "read_text", lambda self, *a, **k: (read.append(self.resolve()), real(self, *a, **k))[1])
+    assert pc.main(["--root", str(root)]) == 0
+    assert not (root / "ran.txt").exists() and read and all(root.resolve() in p.parents for p in read)
+    assert "1 listed text(s) outside this folder not read" in capsys.readouterr().out
+    assert pc.main(["--root", str(root), "--with-private-checks"]) == 1
+    assert outside.resolve() in read and (root / "ran.txt").exists()
 
 
 def test_a_broken_extra_check_file_fails_closed(tmp_path, monkeypatch):
     monkeypatch.delenv("SANGOP_SKIP_PRIVATE_CHECKS", raising=False)
     root = make(tmp_path, {"scripts/private_checks.py": "raise RuntimeError('broken')\n"})
-    assert pc.main(["--root", str(root)]) == 1
+    assert pc.main(["--root", str(root), "--with-private-checks"]) == 1
 
 
 def test_no_extra_check_file_changes_nothing(tmp_path):

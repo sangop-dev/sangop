@@ -40,8 +40,7 @@ Also check: **Dependabot alerts** on (public repositories have them by default).
 External pull requests are not accepted yet (`CONTRIBUTING.md`), so these are not issues for others to take. The
 maintainer may post them under Discussions > Ideas to see which ones people want:
 
-1. Recognise Hugging Face access tokens (`hf_...`) as a secret.
-2. Recognise Stripe secret keys (`sk_live_...`, `rk_live_...`); the README lists them as not recognised today.
-3. An example: a guarded tool over a read-only SQLite database (20 lines or fewer).
-4. Docs: a table of the SQL guard's block messages, what each means and how to fix the query or the policy.
-5. `sangop sql-check --json`: machine-readable output for use in CI scripts.
+1. More formats of keys and tokens.
+2. An example: a guarded tool over a read-only SQLite database (20 lines or fewer).
+3. Docs: a table of the SQL guard's block messages, what each means and how to fix the query or the policy.
+4. `sangop sql-check --json`: machine-readable output for use in CI scripts.

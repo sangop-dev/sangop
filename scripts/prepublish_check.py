@@ -15,9 +15,12 @@ plain-text files next to this script and are never published:
   scripts/private_strings.txt      internal names and paths that must never appear in a public file
   scripts/private_check_files.txt  unpublished texts that must pass the risky-claims check too
   scripts/private_checks.py        extra checks of the maintainers (a run(root) function returning results)
-When a list is missing it is treated as empty and the remaining checks still run. The extra checks run whenever
-their file is present; --skip-private-checks (or SANGOP_SKIP_PRIVATE_CHECKS=1) skips them, and a file that fails
-to load counts as a FAIL. In a public checkout the script
+In the private repository a missing or empty pro_markers.txt or private_strings.txt is a FAIL: a check that compares with
+nothing must not pass. In a public checkout, which never has these lists, a missing list is treated as empty and the
+remaining checks still run. Nothing outside this folder is read or run unless --with-private-checks is given: without it
+the extra checks do not run and a text of private_check_files.txt that lies in another folder is left out, and a line of
+the output says so. With it, a file of extra checks that fails to load counts as a FAIL. --skip-private-checks (or SANGOP_SKIP_PRIVATE_CHECKS=1) says the same
+as the default and wins over --with-private-checks. In a public checkout the script
 checks git's view (or a simple .gitignore reading).
 
 It also runs bandit on src/ exactly as the CI security job does (`python -m bandit -r src -q`); bandit comes with
@@ -131,6 +134,13 @@ def load_markers(path: Path) -> List[str]:
 def check_files(root: Path) -> List[Path]:
     """Unpublished texts to run the claims check on, from the private list (paths relative to ``root``)."""
     return [(root / rel).resolve() for rel in load_markers(root / CHECK_FILES_FILE)]
+
+
+def split_check_files(root: Path, outside_too: bool) -> Tuple[List[Path], int]:
+    """The listed texts to read, and how many were left out because they lie outside ``root``."""
+    listed = check_files(root)
+    inside = [p for p in listed if root.resolve() in p.parents]
+    return (listed, 0) if outside_too else (inside, len(listed) - len(inside))
 
 
 def claim_lines(text: str) -> List[int]:
@@ -270,15 +280,28 @@ def private_check_results(root: Path) -> List[Result]:
         return [("FAIL", "maintainers' extra checks", f"{PRIVATE_CHECKS_FILE.as_posix()} could not run: {exc!r}")]
 
 
+def private_list_check(root: Path) -> List[Result]:
+    """In the private repository (the one with the export script) the two lists have to be there and to hold something."""
+    if not (root / "scripts" / "make_public_export.py").is_file():
+        return []
+    empty = [rel.as_posix() for rel in (MARKERS_FILE, PRIVATE_STRINGS_FILE) if not load_markers(root / rel)]
+    return [("FAIL" if empty else "PASS", "maintainers' private lists", f"missing or empty, so nothing was compared with: {empty}" if empty
+             else "both are there")]
+
+
 def main(argv: Iterable[str] = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--root", type=Path, default=Path(__file__).resolve().parent.parent)
     ap.add_argument("--no-export", action="store_true", help="check the folder itself, not the public export built from it")
-    ap.add_argument("--skip-private-checks", action="store_true", help="do not run scripts/private_checks.py")
+    ap.add_argument("--with-private-checks", action="store_true",
+                    help="maintainers: also run scripts/private_checks.py and read listed texts outside this folder")
+    ap.add_argument("--skip-private-checks", action="store_true", help="do not do that (the default; wins over the flag above)")
     ap.add_argument("--release-day", action="store_true",
                     help="the release is being published now: the README's pre-release install note must be gone")
     a = ap.parse_args(list(argv) if argv is not None else None)
     root = a.root.resolve()
+    private = a.with_private_checks and not (a.skip_private_checks or os.environ.get("SANGOP_SKIP_PRIVATE_CHECKS") == "1")
+    texts, left_out = split_check_files(root, private)
     exporter = root / "scripts" / "make_public_export.py"
     if exporter.is_file() and not a.no_export:
         import importlib.util
@@ -296,15 +319,19 @@ def main(argv: Iterable[str] = None) -> int:
                 return 1
             print(f"Checking the public export built from {root.name} (allow-list in scripts/make_public_export.py)")
             results = run_checks(out, markers=load_markers(root / MARKERS_FILE),
-                                 extra_claim_files=check_files(root),
+                                 extra_claim_files=texts,
                                  private_strings=load_markers(root / PRIVATE_STRINGS_FILE),
                                  release_day=a.release_day)
             results.append(bandit_check(out))
     else:
-        results = run_checks(root, extra_claim_files=check_files(root), release_day=a.release_day)
+        results = run_checks(root, extra_claim_files=texts, release_day=a.release_day)
         results.append(bandit_check(root))
-    if not (a.skip_private_checks or os.environ.get("SANGOP_SKIP_PRIVATE_CHECKS") == "1"):
+    results += private_list_check(root)
+    if private:
         results += private_check_results(root)
+    elif left_out or (root / PRIVATE_CHECKS_FILE).is_file():
+        results.append(("INFO", "maintainers' extra checks", f"not run; {left_out} listed text(s) outside this folder not read "
+                                                             "(--with-private-checks does both)"))
     width = max(len(r[1]) for r in results)
     for status, name, msg in results:
         print(f"[{status:6}] {name:<{width}}  {msg}")

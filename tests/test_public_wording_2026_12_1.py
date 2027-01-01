@@ -1,6 +1,8 @@
 """TASK-066b (outside review, 14 Dec 2026): the public text says no more than the default behaviour does.
 Text checks only; no network, no personal data."""
 import re
+import subprocess
+import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -60,10 +62,10 @@ def test_security_policy_states_known_limits():
 
 
 def test_test_count_in_readme_is_close_to_this_tree():
-    """The README names how many test functions there are; a public export has exactly the public ones, the private
-    repository has a few more."""
-    said = int(re.search(r"test cases from ([\d,]+) test functions", _flat(_read("README.md")))
-               .group(1).replace(",", ""))
-    here = sum(len(re.findall(r"(?m)^\s*(?:async )?def test_", p.read_text(encoding="utf-8")))
-               for p in (ROOT / "tests").rglob("*.py"))
+    """The README names how many test cases there are; a public export has exactly the public ones, the private
+    repository has some more."""
+    said = int(re.search(r"the full suite \(about ([\d,]+) test cases", _flat(_read("README.md"))).group(1).replace(",", ""))
+    run = subprocess.run([sys.executable, "-m", "pytest", "--collect-only", "-q", "-p", "no:cacheprovider", "tests"], cwd=ROOT,
+                         capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=600)
+    here = int(re.search(r"(?m)^(\d+)(?:/\d+)? tests collected", run.stdout).group(1))
     assert said <= here <= said * 1.4, (said, here)

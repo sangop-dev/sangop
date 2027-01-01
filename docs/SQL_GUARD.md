@@ -6,7 +6,7 @@ query raises `SangopBlocked`; its message starts with a stable reason code (`[SQ
 ledger stores the code as `reason_code`. Codes are never renamed; new ones may be added. Code:
 [sqlguard.py](../src/sangop/sqlguard.py).
 
-The SQL guard is a **second layer**. The first layer is your database account: see
+The SQL guard is a **second layer**. The main wall is your database account: see
 [What it does not do](#what-it-does-not-do).
 
 ## What it blocks
@@ -33,7 +33,7 @@ Each example below is blocked with the code in its row (checked by `tests/test_s
 | `SQL_VALUE_TOO_LARGE` | `lpad`/`rpad` or `format()` can build a very large value | `SELECT lpad('x', 1000000) LIMIT 1` | `dialect="postgres"` |
 | `SQL_FUNCTION_NOT_ALLOWED` | a function is not on the allow-list | `SELECT my_func(id) FROM t LIMIT 1` | `dialect="postgres"` |
 | `SQL_RECURSIVE` | `WITH RECURSIVE` without `allow_recursive=True` | `WITH RECURSIVE r(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM r) SELECT n FROM r LIMIT 10` | `dialect="postgres"` |
-| `SQL_IN_TABLE` | a name or a value stands right after `IN`, where a list in round brackets or a sub-query belongs (SQLite reads `x IN name` as the whole table `name`) | `SELECT id FROM orders WHERE id IN recent LIMIT 5` | default |
+| `SQL_IN_TABLE` | a name or a value stands right after `IN`, where a list in round brackets or a sub-query belongs | `SELECT id FROM orders WHERE id IN recent LIMIT 5` | default |
 | `SQL_FILE_PATH_TABLE` | a file path is used as a table | `SELECT * FROM 'data/x.csv' LIMIT 1` | `dialect="duckdb"` |
 | `SQL_DENIED_TABLE` | a table on `denied_tables` is read | `SELECT * FROM api_keys LIMIT 1` | `denied_tables={"api_keys"}` |
 | `SQL_TABLE_NOT_ALLOWED` | a table outside `allowed_tables` is read | `SELECT * FROM customers LIMIT 1` | `allowed_tables={"orders"}` |
@@ -43,10 +43,11 @@ Each example below is blocked with the code in its row (checked by `tests/test_s
 | `SQL_NOT_STRING` | (set by `@guard`) the SQL argument is not a string or `None` | a call such as `run_query(query=123)` | any |
 | `SQL_AFTER_REVEAL` | (set by `@guard`) the query fails the check once its tokens are revealed (`detokenize_params`); the real code is in the ledger | a token that reveals to a value which breaks the query | any |
 
-`SQL_FILTER_REQUIRED` is a reminder for a forgotten filter, not a wall between tenants: the value in the filter is not checked.
+`SQL_FILTER_REQUIRED` is a reminder for a forgotten filter, not a wall between tenants. Row-level
+security, or a role or view for each tenant, is.
 
 After `IN` only a list in round brackets, a sub-query, a placeholder or `UNNEST(...)` may stand; a name or a value there is
-refused in every dialect, because SQLite reads `x IN name` as the whole table `name`. Which placeholders pass depends on the
+refused in every dialect. Which placeholders pass depends on the
 dialect, whose parser has to read them: `?` and `:ids` pass in each dialect named on this page. `%s` passes for `postgres`, but
 not for `mysql` and not when no dialect is set. `@ids` passes for `sqlite`, `mysql` and when no dialect is set, but not for
 `duckdb` and, depending on the installed sqlglot version, not for `snowflake` and `postgres`. `IN (?, ?)` passes in all of these.
@@ -62,18 +63,14 @@ blocking `SQL_LIMIT_REQUIRED` / `SQL_LIMIT_TOO_HIGH`.
   the tables and columns they need (and row-level security where you have it).
 - **It does not know your data.** It reads the query text, not your tables. It does not know which columns hold
   personal data, how many rows a query will really return, or what a view or function does inside the database.
-- **It does not stop heavy queries.** A query that is allowed can still be slow (for example `count(*)` over a cross
-  join of several tables). Set `statement_timeout` (and `lock_timeout`, `idle_in_transaction_session_timeout`) on the
-  database role.
-- **Dialect gaps.** PostgreSQL and SQLite are tested in depth and have a default function allow-list (also used
-  when no dialect is set). MySQL/MariaDB and other dialects (DuckDB, SQL Server, Oracle, ...) are **experimental**:
-  for them functions are checked against a deny-list, not an allow-list. Set `SqlPolicy(dialect=...)` to the dialect
-  of your database.
-- **Parser differences are possible.** The guard sees the query as sqlglot parses it. Your database may read some
-  statements differently; a statement the chosen dialect cannot parse is blocked, but one that both parse, each in
-  its own way, may not be judged as your database reads it.
-- **Text built at run time is not recognised as a query** (for example `'SEL' || 'ECT ...'`). Functions that run
-  text as a query are blocked by name.
+- **It does not stop heavy queries.** A query that is allowed can still be heavy; the timeout cancels it. Set
+  `statement_timeout` (and `lock_timeout`, `idle_in_transaction_session_timeout`) on the database role.
+- **It is tested in depth for PostgreSQL and SQLite,** which have a default function allow-list (also used when no
+  dialect is set). MySQL/MariaDB and other dialects (DuckDB, SQL Server, Oracle, ...) are **experimental**. There, the grants
+  of the database user are the wall: give it rights on the tables it may read and no others, and set `allowed_tables` and
+  `allowed_functions` as an extra check. Set `SqlPolicy(dialect=...)` to the dialect of your database.
+- **It reads the text of the query, before it runs.** A statement it cannot parse is blocked. What the database then does
+  with a query it accepts is up to the database, so its permissions stay the main defence.
 - **It checks the one argument you name** in `sql_param` (in `sangop wrap`, experimental: the arguments you name with
   `--sql-arg`). Other arguments, and SQL that your tool builds itself, are
   not checked.

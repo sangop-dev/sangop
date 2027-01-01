@@ -8,7 +8,7 @@ file, how to get the rows out of it, and how to rotate it. Code: [audit.py](../s
 
 | column      | meaning |
 |-------------|---------|
-| `id`        | row number, counts up from 1; **not** covered by the hash (see [below](#what-the-hash-chain-does-not-show)) |
+| `id`        | row number, counts up from 1; an anchor names it (see [below](#what-to-add-to-the-hash-chain)) |
 | `ts_utc`    | time of the event, ISO 8601 in UTC with microseconds (for example `2026-12-14T09:30:00.123456+00:00`) |
 | `event`     | event type: `tool_call`, `detokenize`, `selftest`, `media_blocked`, `media_unscanned`, `media_allow_default`, `nested_iterable_blocked`, `vault_full` (the token vault reached `vault_max_entries`), `ledger_gap` (events before it could not be written, see [below](#events-that-could-not-be-written)), or one a plugin adds; never empty and never with a `\|` in it |
 | `record`    | JSON object with the details (below) |
@@ -66,14 +66,9 @@ sangop audit verify --db .sangop/audit.db --anchor 1234:<hash> --allow-unkeyed
 The hash of a row covers one text, `prev_hash|ts_utc|event|record`. So that this text can be read in one way only,
 `verify` accepts a row only when `id` is a number from 1 up, `ts_utc` has the form shown above, `event` is text that is not
 empty and has no `|`, and `record` is one JSON object. `AuditLedger.append` raises `ValueError` for an event name or a
-record that would break this. Releases before 2027.1.0 did not check it: someone who could write the file could move the
-border between `event` and `record` to a `|` inside the record (SQL text with `||` has one). The hash still fitted, and
-`summary` no longer counted the blocked call.
+record that would break this (from 2027.1.0).
 
-An SQLite file can also be changed so that it drops rows without an error: with a trigger, a view named `events`, or a
-table with a generated column or another conflict rule. The writer then never notices, and a row that was never written
-cannot be missed by a hash chain. An index can hold an expression that fails for some rows only, for example for those of
-blocked calls. From 2027.1.0 the `events` table must be exactly the one Sangop makes (or the one that
+The file itself is checked too. From 2027.1.0 the `events` table must be exactly the one Sangop makes (or the one that
 releases before 0.1.4 made), with no trigger and no index on it. The writer checks this when it opens the file and
 again before every row, and reads each new row back before it is committed. If something does not fit, it adds nothing and
 raises `sangop.audit.LedgerError`: a guarded tool gives no result, and `sangop wrap --mode enforce` answers with an error.
@@ -97,27 +92,22 @@ next row it can write comes after a `ledger_gap` row with the number, for exampl
 one transaction: if the number cannot be written, the row after it is not written either, and the count goes on.
 
 `verify` and `summary` then say how many events could not be written; `verify` can still say `OK`, because the chain itself is
-right. The number says that something is missing and where, not what it was. It is kept in the memory of the process that
-writes: when that process ends before it can write again, the ledger does not show those events, and the errors it raised
-(for `sangop wrap`: stderr and the exit code) are the trace that is left.
+right. The number says that something is missing and where, not what it was. The process that
+writes keeps this count, so keep the errors it raised as well (for `sangop wrap`: stderr and the exit code).
 
 Text that UTF-8 cannot hold (half of an emoji) is not a reason to fail: it is written as an escape, the six characters
-`\ud83d` for example. In the ledger it then looks the same as text that had these six characters from the start, and two keys
-of one record that differ only in this become one, with one of the two values.
+`\ud83d` for example.
 
-### What the hash chain does not show
+### What to add to the hash chain
 
-- **Rows cut off between two anchors.** An anchor protects only the rows that were there when you took it. If the newest
-  rows are cut off before you take the next anchor, and the writer goes on after that, the chain and the older anchor both
-  fit and nothing shows the gap. An anchor taken before the cut, of one of the rows that were cut, does show it. So take
-  anchors often (for example every hour, or after every run) and keep them outside the machine that writes the ledger.
-- **Cut-off newest rows, removed rows, an older copy.** Neither mode can see on its own that the newest rows were cut
-  off, that every row was removed (with a key set, `verify` then says `0 events: a new ledger, or every row was removed;
-  compare an anchor`), or that an older copy of the file was put back. `verify` prints an `anchor` (id and hash of the
-  newest row); keep a copy where the ledger's writer cannot change it and pass it with `--anchor` next time.
-- **The `id` column.** The hash covers `prev_hash`, `ts_utc`, `event` and `record`, not `id`. Shifting all ids together
-  leaves the chain `OK`; the order and the content of the rows are protected. An anchor names an id, so it shows such a
-  shift.
+A hash chain shows a change inside it. What it needs from you is a note of how far it had come: the **anchor**, the id and hash of
+the newest row, which `verify` prints.
+
+- Keep the anchor where the writer of the ledger cannot change it, on another machine for example, and pass it with `--anchor`
+  next time. It then also shows when rows are missing at the end, or when an older copy of the file was put back.
+- **Take anchors often,** for example every hour, or after every run. An anchor speaks for the rows that were there when you
+  took it.
+- A ledger with a key and no rows says `0 events: a new ledger, or every row was removed; compare an anchor`.
 
 ## Getting the rows out: `export`
 

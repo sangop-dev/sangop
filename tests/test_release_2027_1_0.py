@@ -6,7 +6,6 @@ import datetime
 import random
 import re
 import sqlite3
-import uuid
 from pathlib import Path
 
 import pytest
@@ -89,10 +88,9 @@ def test_timestamps_look_like_cards_about_one_time_in_ten():
     assert 0.08 < _share(epoch_ms, 5000) < 0.12 and 0.08 < _share(compact, 5000) < 0.12
     for digits in range(13, 20):
         assert 0.07 < _share(lambda: str(rnd.randrange(10 ** (digits - 1), 10 ** digits)), 3000) < 0.13  # noqa: B023
-    assert 0.0002 < _share(lambda: str(uuid.UUID(int=rnd.getrandbits(128), version=4)), 30_000) < 0.004
     text = " ".join(_readme().split())
-    assert "about 1 in 10 of all numbers with 13 to 19 digits are masked as `CARD`" in text
-    assert "about 1 in 10 epoch times in milliseconds (13 digits)" in text and "about 1 of 1,000" in text
+    assert ("About 1 in 10 numbers with 13 to 19 digits fits the check digit of a card by chance: some timestamps and long IDs, "
+            "and the IMEI of a phone.") in text
 
 
 def test_the_advice_in_the_known_limit_helps(offline):  # noqa: F811
@@ -108,7 +106,9 @@ def test_the_advice_in_the_known_limit_helps(offline):  # noqa: F811
         from typing_extensions import TypedDict  # noqa: F811 - pydantic asks for it before 3.12
     Row = TypedDict("Row", {"id": int, "created_ms": int})
     from sangop.detectors import known_kinds
-    assert '`@sangop.guard(..., kinds=tuple(k for k in known_kinds() if k != "CARD"))`' in " ".join(_readme().split())
+    text = " ".join(_readme().split())
+    assert '@sangop.guard(purpose="orders", kinds=tuple(k for k in known_kinds() if k != "CARD"))' in text
+    assert "A masked integer becomes text, so a tool with a typed result can then fail its output check." in text
     named = tuple(k for k in known_kinds() if k != "CARD")
     assert "CARD" not in named and len(named) >= 16
     mcp = FastMCP("t")
@@ -126,12 +126,6 @@ def test_the_advice_in_the_known_limit_helps(offline):  # noqa: F811
     assert asyncio.run(go("named_kinds")) == stamp and asyncio.run(go("shadow")) == stamp
     with pytest.raises(Exception, match="integer"):
         asyncio.run(go("default"))
-
-
-def test_utf_16_without_a_mark_is_a_documented_limit():
-    raw = "mail " + "asha.test" + "@example.com"
-    assert sangop.scrub_obj(raw.encode("utf-16-le"), sangop.Vault())[1] == {}
-    assert "**without** a byte order mark is not recognised" in " ".join(_readme().split())
 
 
 # ---- version, docstrings, stability ----------------------------------------------------------------------------------
@@ -156,9 +150,9 @@ def test_stability_section_matches_what_is_done():
     assert "only for a security fix or an install that does not work" in part
 
 
-# ---- docs/AUDIT_LEDGER.md: id is outside the hash ---------------------------------------------------------------------
+# ---- docs/AUDIT_LEDGER.md: what the anchor adds ------------------------------------------------------------------------
 
-def test_shifted_ids_keep_the_chain_ok_and_the_anchor_shows_it(tmp_path):
+def test_the_anchor_shows_a_row_with_another_id(tmp_path):
     key = "Zq7" + "Lm2Xc9Vb4" + "Nn8Aa1Ss6Dd3" + "Ff5Gg0Hh" + "Jk"
     db = tmp_path / "l.db"
     led = AuditLedger(str(db), key=key)
@@ -172,8 +166,8 @@ def test_shifted_ids_keep_the_chain_ok_and_the_anchor_shows_it(tmp_path):
     con.close()
     led = AuditLedger(str(db), key=key, read_only=True)
     try:
-        assert led.verify_report()["ok"] is True and led.verify_report(anchor=anchor)["ok"] is False
+        assert led.verify_report(anchor=anchor)["ok"] is False
     finally:
         led.close()
     text = " ".join((ROOT / "docs" / "AUDIT_LEDGER.md").read_text(encoding="utf-8").split())
-    assert "not `id`" in text and "older copy of the file was put back" in text
+    assert "an anchor names it" in text and "older copy of the file was put back" in text

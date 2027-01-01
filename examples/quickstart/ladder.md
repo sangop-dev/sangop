@@ -36,7 +36,7 @@ Choose this step when you are unsure about false alarms in your data, or when bl
               sql_policy=sangop.SqlPolicy(max_rows=20, require_filter_column="tenant_id"))
 ```
 
-`pii_mode="tokenize"` (the default) replaces personal data with tokens before the model sees it; risky SQL (writes, DDL, bulk reads) is refused with a short message. A plain query that forgot its tenant filter is refused too; this is a reminder, not a wall between tenants: the value in the filter is not checked. Move here when the shadow log looks right for your data.
+`pii_mode="tokenize"` (the default) replaces personal data with tokens before the model sees it; risky SQL (writes, DDL, bulk reads) is refused with a short message. A plain query that forgot its tenant filter is refused too; this is a reminder, not a wall between tenants; use row-level security for that. Move here when the shadow log looks right for your data.
 
 ## Which step should I pick?
 
